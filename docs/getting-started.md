@@ -4,15 +4,17 @@
 
 PinDo 可以在本机识别通知、提醒会议、跟踪子任务进度。第一次打开是一张空清单，点「添加任务」就可以手动记录。已经在另一台设备上使用 PinDo 的人，可以先[连接同一份清单](../坚果云同步使用说明.md)，避免重复录入。
 
+想让 AI 帮忙安装和整理进度，可以[复制这一句话](../README.md#一句话安装并设置每日更新)。也可以按下面的步骤自行安装。
+
 ## 选对下载文件
 
 - **Windows**　下载 [Windows 压缩包](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.1/PinDo-v0.5.1-Windows.zip)，右键选「全部解压」，放到自己能写入的固定文件夹。进入解压后的「划词预览版」文件夹，双击 `PinDo-Preview.exe`。建议使用 Windows 10 或 11，需要 .NET Framework 4.8。请保留程序旁的 `PinDo-Preview-Data` 文件夹。
-- **Android**　用 Android 8.0 或更高版本的手机打开[安卓 0.5.0 安装包](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.0/PinDo-v0.5.0-Android.apk)，下载后在「下载」中点 APK 安装。手机上的看板在应用内打开，当前版本没有桌面小组件。
+- **Android**　用 Android 8.0 或更高版本的手机打开[安卓安装包](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.1/PinDo-v0.5.1-Android.apk)，下载后在「下载」中点 APK 安装。手机上的看板在应用内打开，当前版本没有桌面小组件。
 
-发布页里的 `Source code` 是给开发者的源码。Windows 版未做 Authenticode 签名。可在下载目录打开 PowerShell，运行下面的命令，把对应文件的 SHA-256 与对应版本的校验值逐字比对。见 [Windows 0.5.1 校验值](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.1/SHA256SUMS.txt)和[安卓 0.5.0 校验值](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.0/SHA256SUMS.txt)，大小写不影响结果。若不一致，请勿使用。
+发布页里的 `Source code` 是给开发者的源码。Windows 版未做 Authenticode 签名。可在下载目录打开 PowerShell，运行下面的命令，把对应文件的 SHA-256 与[发布页校验值](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.1/SHA256SUMS.txt)逐字比对，大小写不影响结果。若不一致，请勿使用。
 
 ```powershell
-Get-FileHash .\PinDo-v*-* -Algorithm SHA256
+Get-FileHash .\PinDo-v0.5.1-* -Algorithm SHA256
 ```
 
 ## 第一条通知怎么加
@@ -34,7 +36,7 @@ Get-FileHash .\PinDo-v*-* -Algorithm SHA256
 | 快速记一件事 | 先点「今天」再添加主任务，会自动填好今天的日期。先点「紧急」再添加，会预选紧急优先级。Windows 看板展开且有焦点时可按 `Ctrl+N`。 |
 | 查看等别人回复的事 | 点任务右侧的状态切到「等待」，再点顶部「等待」集中查看。安卓长按右侧状态可以直接选。 |
 | 同时看两个分类 | 电脑双击「工作」固定，手机长按「工作」固定，再点「科研」。点分类栏的「全部」能看所有分类，原来的固定仍保留。再双击或长按可取消固定。 |
-| 换名字和颜色 | 点看板名称改名。分类和状态的名称、颜色可以在「设置」里调整。安卓点「背景」（0.5.1 源码中叫「Pin」）还可以调整电脑的背景透明度。 |
+| 换名字和颜色 | 点看板名称改名。分类和状态的名称、颜色可以在「设置」里调整。安卓点「Pin」还可以调整电脑的背景透明度。 |
 | 快速补一个步骤 | 点标题进入编辑，再点「添加子任务」。安卓也可以点任务右下角的「•••」添加。 |
 | 留下交付记录 | 点任务标题，在「完成备注」里写下结果。电脑上可以把截图用 `Ctrl+V` 粘到这里。使用 [AI 自动整理](automation.md#回看每天的进度)时，进度小结也会按日期留在这里，任务进行中就能看。 |
 

@@ -15,8 +15,8 @@
 ## 下载与上手
 
 <p align="center">
-  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.1/PinDo-v0.5.1-Windows.zip">下载 Windows 版（ZIP）</a></strong>　·
-  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.0/PinDo-v0.5.0-Android.apk">下载安卓 0.5.0（APK）</a></strong>　·
+  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.1/PinDo-v0.5.1-Windows.zip">下载 Windows 0.5.1（ZIP）</a></strong>　·
+  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.1/PinDo-v0.5.1-Android.apk">下载安卓 0.5.1（APK）</a></strong>　·
   <a href="https://github.com/FinchSaXY/PinDo/releases/tag/v0.5.1">v0.5.1 更新说明与校验值</a>
 </p>
 
@@ -27,6 +27,18 @@
   <a href="docs/automation.md">用 AI 或脚本整理待办</a>
 </p>
 
+### 一句话安装并设置每日更新
+
+把下面这句话复制给 Codex 等能在 Windows 本机读写文件、运行 PowerShell 并设置定时任务的 AI 工具。可以把 18:00 换成你习惯的时间。
+
+```text
+请从 https://github.com/FinchSaXY/PinDo 下载并校验最新版 Windows 包，帮我安装 PinDo（升级前先备份并保留清单），
+按仓库的 docs/automation.md 先用我指定的笔记预览一次，等我确认后设置每天 18:00 根据当天笔记
+调用「每日更新.ps1」新增待办、更新状态，把「当前状态｜当天进展」按日期追加到「完成备注」，状态没变也记新进展，没有新信息就跳过。
+```
+
+定时整理时电脑需开机，AI 工具需能运行。只授权它读取你指定的笔记和更新看板所需的文件。
+
 ### Windows 10 / 11
 
 1. 完整解压 ZIP，进入「划词预览版」，双击 `PinDo-Preview.exe`。请放在有写入权限的文件夹中，电脑需要 .NET Framework 4.8。
@@ -35,7 +47,7 @@
 
 ### Android 8.0 及以上
 
-1. 下载安装 APK。打开 PinDo，点「背景」可以换看板颜色，0.5.1 源码和下方截图中这个按钮改名为「Pin」。需要提醒时，在「设置 → 手机提醒」开启提醒并允许系统通知。
+1. 下载安装 APK。打开 PinDo，点「Pin」可以换看板颜色。需要提醒时，在「设置 → 手机提醒」开启提醒并允许系统通知。
 2. 在微信、记事本等应用里**复制整条通知**，回到 PinDo，点看板底部的 **「粘贴添加」**。
 3. 核对名称、时间、地点和提醒，点「添加」保存。想改内容，可以直接在草稿里改。
 
