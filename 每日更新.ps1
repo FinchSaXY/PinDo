@@ -9,7 +9,7 @@ $json = ConvertTo-Json -InputObject @{ Date = $Date; Changes = $Changes } -Depth
 $payload = [Text.Encoding]::UTF8.GetBytes($json)
 if ($payload.Length -gt 65532) { throw 'Update too large.' }
 $start = New-Object System.Diagnostics.ProcessStartInfo
-$start.FileName = Join-Path $PSScriptRoot 'PinDo.exe'
+$start.FileName = Join-Path $PSScriptRoot 'PinDo-Preview.exe'
 $start.Arguments = '--daily'
 $start.UseShellExecute = $false
 $start.CreateNoWindow = $true

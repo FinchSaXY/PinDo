@@ -3,7 +3,8 @@
     [string] $JavaDirectory = $env:JAVA_HOME,
     [string] $GsonJar,
     [string] $SigningKey = $env:PINDO_KEYSTORE,
-    [string] $BuildSdk
+    [string] $BuildSdk,
+    [string] $PreviousApk
 )
 
 $ErrorActionPreference = 'Stop'
@@ -55,6 +56,7 @@ if (-not (Test-Path -LiteralPath $SigningKey -PathType Leaf)) {
     throw '指定的密钥库文件不存在。'
 }
 
+& (Join-Path $PSScriptRoot 'ExportNoticeWeights.ps1')
 $scratchBase = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path.TrimEnd([char[]]'\/')
 $scratch = Join-Path $scratchBase ('DeskCard-Android-' + [Guid]::NewGuid().ToString('N'))
 New-Item -Path $scratch -ItemType Directory | Out-Null
@@ -86,7 +88,7 @@ try {
     $archive = [IO.Compression.ZipFile]::Open($unsigned, [IO.Compression.ZipArchiveMode]::Update)
     try {
         foreach ($notice in 'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'LICENSE-Apache-2.0.txt') {
-            $noticeFile = Join-Path (Split-Path -Parent $PSScriptRoot) $notice
+            $noticeFile = Join-Path $PSScriptRoot $notice
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $noticeFile, "assets/licenses/$notice") | Out-Null
         }
         foreach ($file in Get-ChildItem -LiteralPath $dex -Filter '*.dex' -File) {
@@ -101,18 +103,18 @@ try {
         '--ks-pass', 'env:PINDO_STORE_PASS', '--key-pass', 'env:PINDO_STORE_PASS', '--out', $signed, $aligned)
     Invoke-BuildTool $java @('-jar', $apkSigner, 'verify', '--verbose', $signed)
     Invoke-BuildTool $zipAlign @('-c', '4', $signed)
-    $output = Join-Path $PSScriptRoot 'PinDo.apk'
-    $newCert = & $java -jar $apkSigner verify --print-certs $signed | Select-String 'certificate SHA-256 digest'
-    if ($LASTEXITCODE -ne 0 -or -not $newCert) { throw '无法验证新版签名。' }
-    foreach ($name in 'PinDo.apk') {
-        $previous = Join-Path $PSScriptRoot $name
-        if (-not (Test-Path -LiteralPath $previous -PathType Leaf)) { continue }
-        $oldCert = & $java -jar $apkSigner verify --print-certs $previous | Select-String 'certificate SHA-256 digest'
-        if ($LASTEXITCODE -ne 0 -or -not $oldCert -or "$oldCert" -ne "$newCert") { throw "签名与已发布版本 $name 不一致。" }
-    }
     $version = ([xml](Get-Content -LiteralPath $manifest -Raw -Encoding UTF8)).manifest.versionName
     if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw '安装包版本格式无效。' }
-    Copy-Item -LiteralPath $signed -Destination (Join-Path $PSScriptRoot "PinDo-v$version.apk") -Force
+    $output = Join-Path $PSScriptRoot "PinDo-v$version.apk"
+    $newCert = & $java -jar $apkSigner verify --print-certs $signed | Select-String 'certificate SHA-256 digest'
+    if ($LASTEXITCODE -ne 0 -or -not $newCert) { throw '无法验证新版签名。' }
+    if ($PreviousApk -and !(Test-Path -LiteralPath $PreviousApk -PathType Leaf)) { throw '找不到指定的旧版 APK。' }
+    foreach ($previous in @($PreviousApk,$output)) {
+        if (!$previous) { continue }
+        if (-not (Test-Path -LiteralPath $previous -PathType Leaf)) { continue }
+        $oldCert = & $java -jar $apkSigner verify --print-certs $previous | Select-String 'certificate SHA-256 digest'
+        if ($LASTEXITCODE -ne 0 -or -not $oldCert -or "$oldCert" -ne "$newCert") { throw "签名与已发布版本不一致。" }
+    }
     Copy-Item -LiteralPath $signed -Destination $output -Force
     Get-Item -LiteralPath $output
 } finally {

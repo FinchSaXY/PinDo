@@ -53,10 +53,17 @@ final class CardEditor {
 
     CardEditor(MainActivity owner, TaskData data, String taskId, String parentId, String categoryId,
             String filter, Consumer<Consumer<TaskData>> save, Runnable onClose) {
+        this(owner, data, taskId, parentId, categoryId, filter, save, onClose, null);
+    }
+
+    CardEditor(MainActivity owner, TaskData data, String taskId, String parentId, String categoryId,
+            String filter, Consumer<Consumer<TaskData>> save, Runnable onClose, NoticeParser.Result result) {
         this.owner = owner;
         this.save = save;
         this.onClose = onClose;
-        root = new Page(null, new CardDraft(data, taskId, parentId, categoryId, filter));
+        CardDraft draft = new CardDraft(data, taskId, parentId, categoryId, filter);
+        if (result != null) NoticeDraft.fill(draft, result);
+        root = new Page(null, draft, result);
     }
 
     void show() { root.show(); }
@@ -200,6 +207,11 @@ final class CardEditor {
         final Dialog dialog = new Dialog(owner);
         final String kind;
         final EditText title, note;
+        final EditText clock, place, source;
+        final TextView reminder;
+        final boolean capture;
+        int lead;
+        boolean remind, automatic, committed;
         final LinearLayout fields = column(), preview = column(), categories = column(), states = column();
         final LinearLayout priorities = row(), shortcuts = row(), children = column(), images = row();
         final TextView tone, date, photo, submit;
@@ -209,8 +221,13 @@ final class CardEditor {
         boolean busy;
 
         Page(Page parent, CardDraft draft) {
+            this(parent, draft, null);
+        }
+
+        Page(Page parent, CardDraft draft, NoticeParser.Result result) {
             this.parent = parent;
             this.draft = draft;
+            capture = result != null;
             kind = draft.step ? "子任务" : "任务";
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
             LinearLayout panel = column();
@@ -221,7 +238,7 @@ final class CardEditor {
             panel.setBackground(gradient);
             panel.setPadding(dp(17), dp(12), dp(17), dp(13));
             LinearLayout header = row();
-            header.addView(text((draft.added ? "添加" : "编辑") + kind, 22, INK, true), stretch());
+            header.addView(text(capture ? "从文字添加" : (draft.added ? "添加" : "编辑") + kind, 22, INK, true), stretch());
             TextView close = action("×", Color.TRANSPARENT, INK, dialog::dismiss);
             close.setTextSize(23);
             close.setContentDescription("关闭");
@@ -233,6 +250,8 @@ final class CardEditor {
             scroll.setVerticalScrollBarEnabled(false);
             panel.addView(scroll, new LinearLayout.LayoutParams(MATCH, WRAP, 1));
             JsonObject task = draft.task();
+            if (capture && !result.warning.isEmpty())
+                fields.addView(text(result.warning, 13, ERROR, false));
             priority = task.has("Priority") ? task.get("Priority").getAsInt() : 0;
             due = TaskData.dueDate(task);
             tone = action("卡片底色", SOFT, ACCENT, this::pickTone);
@@ -244,25 +263,68 @@ final class CardEditor {
             preview.setPadding(dp(6), dp(6), dp(6), dp(6));
             preview.addView(title);
             fields.addView(preview);
+            LinearLayout choices = column();
+            if (!capture) fields.addView(choices);
 
             if (!draft.step) {
-                caption(fields, "分类").addView(action("＋ 新分类", Color.TRANSPARENT, ACCENT, this::newCategory));
-                fields.addView(categories);
+                caption(choices, "分类").addView(action("＋ 新分类", Color.TRANSPARENT, ACCENT, this::newCategory));
+                choices.addView(categories);
             }
-            caption(fields, "优先级");
-            fields.addView(priorities);
-            caption(fields, "状态");
-            fields.addView(states);
+            caption(choices, "优先级");
+            choices.addView(priorities);
+            caption(choices, "状态");
+            choices.addView(states);
 
             caption(fields, "到期日");
             LinearLayout dates = row();
             date = action("", SURFACE, INK, this::pickDate);
             decorate(date, SURFACE, LINE);
             dates.addView(date, stretch());
-            spaced(dates, action("清除", SOFT, ACCENT, () -> setDate(null)), false);
+            spaced(dates, action("清除", SOFT, ACCENT, this::clearDate), false);
             fields.addView(dates);
             shortcuts.setPadding(0, dp(5), 0, 0);
             fields.addView(scrollX(shortcuts));
+
+            caption(fields, "时刻与提醒（选填）");
+            LinearLayout timing = row();
+            clock = input("时刻", str(task, "DueTime"), true);
+            clock.setHint("14:30");
+            clock.setInputType(InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_TIME);
+            clock.setFilters(new InputFilter[]{new InputFilter.LengthFilter(5)});
+            timing.addView(clock, new LinearLayout.LayoutParams(dp(88), WRAP));
+            automatic = draft.added && !capture;
+            lead = NoticeDraft.lead(task);
+            remind = clock.length() == 0 || NoticeDraft.enabled(task);
+            reminder = action("", SOFT, ACCENT, this::chooseReminder);
+            reminder.setContentDescription("提醒时间");
+            reminder.setTextSize(13);
+            showReminder();
+            spaced(timing, reminder, true);
+            fields.addView(timing);
+            if (capture && !ReminderReceiver.enabled(owner)) {
+                fields.addView(text("可在设置中开启手机提醒。电脑提醒仍按任务设置同步。", 12, MUTED, false));
+            }
+            caption(fields, "地点（选填）");
+            place = input("地点", str(task, "Location"), true);
+            place.setHint("会议室或线上会场");
+            place.setFilters(new InputFilter[]{new InputFilter.LengthFilter(Math.max(256, place.length()))});
+            fields.addView(place);
+            if (capture) fields.addView(choices);
+            if (capture && !result.evidence.isEmpty()) {
+                TextView basis = text("识别依据",13, MUTED,true);
+                basis.setPadding(0,dp(12),0,dp(4));
+                fields.addView(basis);
+                TextView excerpt = text(result.evidence,13,ACCENT,false);
+                excerpt.setMaxLines(3);
+                excerpt.setEllipsize(TextUtils.TruncateAt.END);
+                fields.addView(excerpt);
+            }
+            if (capture || !str(task, "SourceText").isEmpty()) {
+                caption(fields, "消息原文（可清空，开启同步后随任务同步）");
+                source = input("消息原文", str(task, "SourceText"), false);
+                source.setFilters(new InputFilter[]{new InputFilter.LengthFilter(Math.max(TextCapture.LIMIT, source.length()))});
+                fields.addView(source);
+            } else source = null;
 
             photo = action("＋ 图片", Color.TRANSPARENT, ACCENT, () -> {
                 if (busy) return;
@@ -409,6 +471,28 @@ final class CardEditor {
                 chip.setTextSize(12);
                 spaced(shortcuts, chip, false);
             }
+        }
+
+        void clearDate() {
+            setDate(null);
+            clock.setText("");
+        }
+
+        void showReminder() {
+            reminder.setText(!remind ? "关闭提醒" : automatic ? "自动提醒" :
+                    lead == 0 ? "到点提醒" : "提前 " + lead + " 分钟");
+        }
+
+        void chooseReminder() {
+            String[] labels = {"关闭提醒", "到点提醒", "提前 5 分钟", "提前 10 分钟",
+                "提前 15 分钟", "提前 30 分钟", "提前 60 分钟"};
+            int[] values = {-1, 0, 5, 10, 15, 30, 60};
+            popup = new AlertDialog.Builder(owner).setTitle("提醒时间").setItems(labels, (d,i) -> {
+                automatic = false;
+                remind = values[i] >= 0;
+                if (remind) lead = values[i];
+                showReminder();
+            }).show();
         }
 
         void pickDate() {
@@ -579,14 +663,25 @@ final class CardEditor {
         }
 
         void commit() {
-            if (busy) return;
+            if (busy || committed) return;
             if (title.getText().toString().trim().isEmpty()) {
                 title.setError("请输入名称");
                 title.requestFocus();
                 return;
             }
             try {
-                draft.finish(title.getText().toString(), due, priority, note.getText().toString());
+                String titleText = title.getText().toString();
+                String original = source == null ? "" : source.getText().toString();
+                NoticeDraft.apply(draft.task(), due, clock.getText().toString(), place.getText().toString(),
+                        original, remind, automatic ? NoticeParser.defaultLead(titleText) : lead);
+                draft.finish(titleText, due, priority, note.getText().toString());
+                if (capture && draft.alreadyCaptured(original)) {
+                    popup = new AlertDialog.Builder(owner).setTitle("已有相同通知")
+                        .setMessage("清单中有一条原文相同的未完成任务。还要再添加一条吗？")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("仍然添加", (d,i) -> accept()).show();
+                    return;
+                }
                 accept();
             } catch (IllegalArgumentException error) {
                 Toast.makeText(owner, error.getMessage(), Toast.LENGTH_SHORT).show();
@@ -594,6 +689,9 @@ final class CardEditor {
         }
 
         void accept() {
+            if (committed) return;
+            committed = true;
+            submit.setEnabled(false);
             if (parent == null) {
                 save.accept(draft::commit);
             } else {

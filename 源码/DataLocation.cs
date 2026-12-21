@@ -5,7 +5,7 @@ namespace DeskCard
 {
     internal static class DataLocation
     {
-        private const string DataDirectoryName = "桌面任务卡片数据";
+        private const string DataDirectoryName = "PinDo-Preview-Data";
         private const string TaskFileName = "tasks.json";
         private static readonly string[] StoreFiles =
         {

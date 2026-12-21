@@ -1,0 +1,79 @@
+[
+  {
+    "url": "https://ybj.beijing.gov.cn/tzgg2022/202511/t20251128_4309131.html",
+    "source": "北京市医疗保障局",
+    "excerpt": "请及时关注医保个人账户划扣情况",
+    "task": "看一下今年居民医保的钱扣成功了没",
+    "split": "train"
+  },
+  {
+    "url": "https://www.changshu.gov.cn/zgcs/c100304/202505/4f06337089784eef8721ed331eda11c9.shtml",
+    "source": "常熟市人民政府",
+    "excerpt": "请受影响区域内的客户做好储水准备",
+    "task": "家里要停水，先接两桶备用水",
+    "split": "train"
+  },
+  {
+    "url": "https://help.12306.cn/cms/answer/h5/00161036901159751742448a5bdbefe0",
+    "source": "中国铁路12306",
+    "excerpt": "开车前48小时以上，可免费改签预售期内的列车",
+    "task": "早点把回家的火车票改签了",
+    "split": "train"
+  },
+  {
+    "url": "https://www.huaibei.gov.cn/xwzx/bmdt/64951075.html",
+    "source": "淮北市人民政府",
+    "excerpt": "快看看你的身份证有效期，是不是快要到期了",
+    "task": "检查身份证到期时间，准备换证",
+    "split": "train"
+  },
+  {
+    "url": "https://zzcgj.zhengzhou.gov.cn/dog/9621769.jhtml",
+    "source": "郑州市城市管理局",
+    "excerpt": "到所在地养犬便民服务网点办理注册登记",
+    "task": "带上证件和免疫证明去给狗办登记",
+    "split": "train"
+  },
+  {
+    "url": "https://www.yantai.gov.cn/art/2025/6/13/art_67658_3221486.html",
+    "source": "烟台润通供热有限公司",
+    "excerpt": "逾期将不办理暖费收取业务",
+    "task": "本月别忘了交家里的暖气费",
+    "split": "train"
+  },
+  {
+    "url": "https://gaj.xinxiang.gov.cn/bsfw/bszn/jtgl/1099064.html",
+    "source": "新乡市公安局",
+    "excerpt": "申领机动车检验合格标志服务指南",
+    "task": "给车申领年检合格标志，记得带行驶证",
+    "split": "train"
+  },
+  {
+    "url": "https://www.bjfsh.gov.cn/zsk/zcwd/202512/t20251209_40109461.shtml",
+    "source": "北京住房公积金管理中心",
+    "excerpt": "通过住房公积金网上业务系统申请，网上办结",
+    "task": "在网上办一下租房提取公积金",
+    "split": "train"
+  },
+  {
+    "url": "https://lib.tsinghua.edu.cn/info/1073/7430.htm",
+    "source": "清华大学图书馆",
+    "excerpt": "届时毕业生读者只能还书，不能借书",
+    "task": "离校前去图书馆还书，把欠款结清",
+    "split": "test"
+  },
+  {
+    "url": "https://edu.sh.gov.cn/zcjd_2025nbsxqjyjdslyerygz/20251110/3751b9dd0294405a9c503c5480d67891.html",
+    "source": "上海市教育委员会",
+    "excerpt": "在线上完成信息登记和报名验证",
+    "task": "给孩子报名幼儿园，传好证件照片再核对",
+    "split": "test"
+  },
+  {
+    "url": "https://www.shanghai.gov.cn/nw17239/20260807/89e2eec384644c4684e325a1992112b0.html",
+    "source": "上海市人民政府门户网站",
+    "excerpt": "请泳客自备泳衣、泳裤及泳帽",
+    "task": "去游泳前把泳衣和泳帽装进包里",
+    "split": "test"
+  }
+]

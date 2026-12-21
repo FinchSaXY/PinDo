@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "添加到 PinDo",
+  "version": "0.5.0",
+  "description": "选中网页文字，右击发送至本机 PinDo，确认后再保存。",
+  "icons": { "96": "PinDo.png" },
+  "permissions": ["contextMenus", "nativeMessaging"],
+  "background": { "service_worker": "menu.js" },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsrrAD94ywVRlpiI+WWm/7JDtLYO/Zj7rJG5YF/a2cwxFoN26NwuLxfgbVXtQvocQpUezFUnT3RdPCGZKEeAuyNwIkddM5pkjEKXZKdC7JoYAvweOzBNVaEYk5REre2hxc7/UXVlNikkpOrfy4TGwQKx+J9Jypfp1VGnKzhVqQHkK3fdu63l6WuphaPPRfgP/wfxI8QWH6juvATq7TwD0BXtObJoIVY2L3Oyv4qRWl6b1H+DXPmQNBOfjH+FscjT+2nDOKWvi8ubg6hjFp3TGsGjNVOaX7fIF1EnCEjn1m+srEwG3p6z6YyS5LIkZ3d2hD/+e8Rk6KASaiClqyFB/RQIDAQAB"
+}

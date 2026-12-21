@@ -1,4 +1,10 @@
 # Local data
+PinDo-Preview-Data/
+划词预览版/
+build/
+*.dismissed
+.pindo-import-*/
+Backups/
 桌面任务卡片数据/
 DeskCardSync-v1/
 备份/

@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Text;
 using System.Windows.Forms;
 
 namespace DeskCard
@@ -16,7 +18,7 @@ namespace DeskCard
         private readonly Icon glyph;
         private bool disposed;
 
-        internal TaskCardTray(Action show, Action minimize, Action close)
+        internal TaskCardTray(Action show, Action minimize, Action close, Action paste = null)
         {
             this.show = show;
             glyph = AppBrand.TrayIcon();
@@ -30,6 +32,7 @@ namespace DeskCard
                     Renderer = new ToolStripProfessionalRenderer(new TrayColorTable())
                 };
                 menu.Items.Add(CreateMenuItem("打开 " + AppBrand.Name, show));
+                if (paste != null) menu.Items.Add(CreateMenuItem("从剪贴板添加", paste));
                 menu.Items.Add(CreateMenuItem("最小化", minimize));
                 menu.Items.Add(new ToolStripSeparator());
                 menu.Items.Add(CreateMenuItem("关闭程序", close));
@@ -39,6 +42,7 @@ namespace DeskCard
                 notifyIcon.Text = AppBrand.Name;
                 notifyIcon.ContextMenuStrip = menu;
                 notifyIcon.MouseClick += OnMouseClick;
+                notifyIcon.BalloonTipClicked += OnReminderClick;
                 notifyIcon.Visible = true;
             }
             catch
@@ -68,6 +72,48 @@ namespace DeskCard
                 show();
         }
 
+        private void OnReminderClick(object sender, EventArgs args)
+        {
+            if (!disposed) show();
+        }
+
+        private static string ShortText(string value, int limit)
+        {
+            string text = value.Replace('\r', ' ').Replace('\n', ' ');
+            if (text.Length <= limit) return text;
+            return text.Substring(0, Char.IsHighSurrogate(text[limit - 2]) ? limit - 2 : limit - 1) + "…";
+        }
+
+        // Keep room for the venue even for a long event title. The time is always
+        // the event's start, not when the notification was posted.
+        internal static string ReminderText(List<TaskItem> due)
+        {
+            var message = new StringBuilder();
+            foreach (TaskItem task in due)
+            {
+                string day = task.DueDate.HasValue && task.DueDate.Value.Date != DateTime.Today
+                    ? task.DueDate.Value.ToString("M月d日 ") : "";
+                string place = String.IsNullOrWhiteSpace(task.Location) ? "" : " · " + ShortText(task.Location, 42);
+                string prefix = day + task.DueTime + "  ";
+                string line = prefix + ShortText(task.Title, 104 - prefix.Length - place.Length) + place;
+                if (message.Length + line.Length > 225)
+                {
+                    message.AppendLine().Append("…点击打开看板");
+                    break;
+                }
+                if (message.Length > 0) message.AppendLine();
+                message.Append(line);
+            }
+            return message.ToString();
+        }
+
+        internal void Remind(List<TaskItem> due)
+        {
+            if (disposed || due.Count == 0) return;
+            string heading = due.Count == 1 ? "PinDo · 任务提醒" : "PinDo · " + due.Count + " 项任务提醒";
+            notifyIcon.ShowBalloonTip(10000, heading, ReminderText(due), ToolTipIcon.Info);
+        }
+
         public void Dispose()
         {
             if (disposed)
@@ -77,6 +123,7 @@ namespace DeskCard
             if (notifyIcon != null)
             {
                 notifyIcon.MouseClick -= OnMouseClick;
+                notifyIcon.BalloonTipClicked -= OnReminderClick;
                 notifyIcon.Visible = false;
                 notifyIcon.Dispose();
             }

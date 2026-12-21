@@ -23,8 +23,6 @@ namespace DeskCard
 {
     internal static class Program
     {
-        private const string LegacyDataDirectory = "桌面任务卡片";
-
         [STAThread]
         private static void Main(string[] args)
         {
@@ -48,7 +46,12 @@ namespace DeskCard
                 {
                     if (daily)
                     {
-                        try { Environment.ExitCode = DailyUpdate.Submit(dataPath, instanceKey, newInstance); }
+                        try
+                        {
+                            if (newInstance && System.IO.File.Exists(dataPath))
+                                BoardTransfer.ForProgram(dataPath).BackupForVersion(BoardTransfer.Version);
+                            Environment.ExitCode = DailyUpdate.Submit(dataPath, instanceKey, newInstance);
+                        }
                         finally { if (newInstance) instance.ReleaseMutex(); }
                         return;
                     }
@@ -61,15 +64,18 @@ namespace DeskCard
 
                     try
                     {
+                        BoardTransfer transfer = null;
                         if (!explicitData)
                         {
-                            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                            string legacyDirectory = String.IsNullOrEmpty(localAppData)
-                                ? null : System.IO.Path.Combine(localAppData, LegacyDataDirectory);
-                            DataLocation.Prepare(dataPath, legacyDirectory);
+                            DataLocation.Prepare(dataPath, null);
+                            transfer = BoardTransfer.ForProgram(dataPath);
+                            transfer.BackupForVersion(BoardTransfer.Version);
                         }
                         var store = new TaskStore(dataPath);
                         var window = new TaskCardWindow(store, store.Load());
+                        if (transfer != null) window.EnableBoardTransfer(transfer);
+                        // Browser requests may open a draft only in the normal preview, never in a --data test process.
+                        if (!explicitData) window.EnableBrowser();
                         var listener = ThreadPool.RegisterWaitForSingleObject(activation, delegate
                         {
                             window.Dispatcher.BeginInvoke(new Action(window.Reveal));
@@ -109,7 +115,7 @@ namespace DeskCard
 
         private const double MinimumBoardWidth = 380;
         private const double MinimumBoardHeight = 320;
-        private const string DefaultBoardTitle = "桌面任务";
+        private const string DefaultBoardTitle = "桌面任务 · 预览";
         private const string CategoryDragFormat = "DeskCard.CategoryId";
         private const string PinGeometry = "M 4 2 L 14 2 L 11 5 L 11 9 L 14 12 L 4 12 L 7 9 L 7 5 Z M 9 12 L 9 17";
 
@@ -144,6 +150,8 @@ namespace DeskCard
         private readonly Button saveState;
         private readonly ScrollViewer scroll;
         private readonly DispatcherTimer dateTimer;
+        private readonly TaskReminders reminders;
+        private readonly DispatcherTimer reminderTimer = new DispatcherTimer(DispatcherPriority.Background);
         private readonly DispatcherTimer windowLayoutTimer;
         private readonly Grid board;
         private TaskCardTray trayIcon;
@@ -171,6 +179,7 @@ namespace DeskCard
         public TaskCardWindow(TaskStore store, List<TaskItem> items)
         {
             this.store = store;
+            reminders = new TaskReminders(store);
             this.items = items;
             categoryColors = store.LoadCategoryColors();
             categorySelection = new CategorySelection(categoryColors.GetPinnedCategories());
@@ -244,6 +253,7 @@ namespace DeskCard
             var categoryActions = new StackPanel { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(5, 0, 0, 0) };
             var addButton = ActionButton("添加任务", "+", true);
             addButton.Click += delegate { Edit(null, null); };
+            InitializeQuickCapture(addButton);
             categoryActions.Children.Add(addButton);
             var moreLabel = Text("更多 ↓", 10, colors.Accent);
             var moreCategories = Button(moreLabel, "更多分类", Clear, Hover, 6);
@@ -323,6 +333,7 @@ namespace DeskCard
             Closing += HandleClosing;
             dateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
             dateTimer.Tick += delegate { RefreshDate(); CheckDailyUpdates(); };
+            reminderTimer.Tick += delegate { CheckReminders(); };
             Loaded += delegate
             {
                 dateTimer.Start();
@@ -332,11 +343,14 @@ namespace DeskCard
                 if (!SyncEnabled) CheckDailyUpdates();
                 if (trayIcon == null)
                     trayIcon = new TaskCardTray(() => RunTrayAction(Reveal), () => RunTrayAction(CollapseToCorner),
-                        () => RunTrayAction(Close));
+                        () => RunTrayAction(Close), () => RunTrayAction(PasteTask));
+                CheckReminders();
+                reminderTimer.Start();
             };
             Closed += delegate
             {
                 dateTimer.Stop();
+                reminderTimer.Stop();
                 StopFileRefresh();
                 CloseSync();
                 windowLayoutTimer.Stop();
@@ -398,13 +412,18 @@ namespace DeskCard
             settingsButton.Height = 27;
             settingsButton.Margin = new Thickness(0, 0, 3, 0);
             settingsButton.Padding = new Thickness(6, 0, 6, 0);
-            settingsButton.ToolTip = "分类、状态、背景透明度和坚果云同步";
+            settingsButton.ToolTip = "分类、状态、背景、备份与迁移、坚果云同步";
             var settingsMenu = Dropdown(settingsButton);
             AddMenuAction(settingsMenu, "分类设置", EditCategoryColors);
             AddMenuAction(settingsMenu, "状态管理", EditStatuses);
             AddBoardColorMenu(settingsMenu);
             AddMenuAction(settingsMenu, "背景透明度", EditBackgroundTransparency);
             AddMenuAction(settingsMenu, "坚果云同步", EditCloudSync);
+            AddMenuAction(settingsMenu, "备份与迁移", EditBackupSettings);
+            AddMenuAction(settingsMenu, "从剪贴板添加", PasteTask);
+            rightClickMenu = AddMenuAction(settingsMenu, "划词右键：已关闭", SwitchSelectionMouse);
+            rightClickMenu.ToolTip = "右击选中文字后点「添加到 PinDo」直接保存。微信中会尝试使用复制命令，可能更新剪贴板。保存的原文随任务同步。";
+            captureMenu = AddMenuAction(settingsMenu, "划词浮钮：关闭", ToggleCaptureButton);
             StyleSettingsMenu(settingsMenu);
             Place(header, settingsButton, 4);
             var minimize = ChromeButton("M 3 3 L 13 13 M 7 13 L 13 13 L 13 7", "收起到右下角");
@@ -679,6 +698,7 @@ namespace DeskCard
             }
 
             lastSavedLayout = saved;
+            disableRightClick = saved.DisableRightClick;
             backgroundTransparency = BackgroundTransparency.Clamp(saved.BackgroundTransparency ?? BackgroundTransparency.Default);
             if (!String.IsNullOrWhiteSpace(saved.BoardTitle))
                 boardTitle = saved.BoardTitle.Trim();
@@ -738,7 +758,8 @@ namespace DeskCard
             Rect bounds = ExpandedWindowBounds();
             var layout = new WindowLayout(bounds.Left, bounds.Top, bounds.Width, bounds.Height,
                 verticalRestoreTop, verticalRestoreHeight, boardTitle == DefaultBoardTitle ? null : boardTitle,
-                backgroundTransparency == BackgroundTransparency.Default ? (int?)null : backgroundTransparency);
+                backgroundTransparency == BackgroundTransparency.Default ? (int?)null : backgroundTransparency)
+                { DisableRightClick = disableRightClick };
             if (layout.Matches(lastSavedLayout))
                 return true;
 
@@ -766,6 +787,15 @@ namespace DeskCard
                     Close();
                     break;
             }
+        }
+
+        private void CheckReminders()
+        {
+            if (trayIcon == null) return;
+            var now = DateTime.Now;
+            // Aim for the next minute boundary. Reschedule on each tick to avoid clock drift.
+            reminderTimer.Interval = TimeSpan.FromMilliseconds(60050 - now.Second * 1000 - now.Millisecond);
+            trayIcon.Remind(reminders.Collect(items, statuses, now));
         }
 
         private void RunTrayAction(Action action)
@@ -1374,7 +1404,9 @@ namespace DeskCard
             var edit = Button(NameLabel(item, workStatus, appearance.Fill, isStep), item.Title, Clear, Hover, 7);
             edit.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             edit.Padding = new Thickness(4, isStep ? 4 : 3, 3, isStep ? 4 : 3);
-            edit.ToolTip = "编辑 · " + item.Title;
+            edit.ToolTip = "编辑 · " + item.Title +
+                (String.IsNullOrWhiteSpace(item.Location) ? "" : "\n地点 · " + item.Location) +
+                (String.IsNullOrEmpty(item.ContactName) ? "" : "\n相关人 · " + item.ContactName);
             edit.Click += delegate { Edit(item, parent); };
             Place(row, edit, 2);
 
@@ -1408,6 +1440,14 @@ namespace DeskCard
 
             var panel = new StackPanel();
             panel.Children.Add(row);
+            if (!String.IsNullOrWhiteSpace(item.Location))
+            {
+                var location = Text("地点 · " + item.Location.Replace('\r', ' ').Replace('\n', ' '), 11, cardInk);
+                location.Margin = new Thickness(32, 0, 5, 3);
+                location.TextTrimming = TextTrimming.CharacterEllipsis;
+                location.ToolTip = item.Location;
+                panel.Children.Add(location);
+            }
             panel.Children.Add(CreateTaskDetailsRow(item, done, metadata, cardInk));
             if (filter == ViewFilter.Review && review != null)
             {
@@ -1488,6 +1528,28 @@ namespace DeskCard
             var title = Text("当前没有任务", 14, colors.Ink, FontWeights.SemiBold);
             title.HorizontalAlignment = HorizontalAlignment.Center;
             content.Children.Add(title);
+            if (items.Count == 0 && filter == ViewFilter.All && categorySelection.ShowAll)
+            {
+                var hint = Text(disableRightClick ? "选中一段文字，按 Ctrl+Alt+D" :
+                    "在其他窗口选中文字，右击后点「添加到 PinDo」", 12, colors.Muted);
+                hint.TextWrapping = TextWrapping.Wrap;
+                hint.TextAlignment = TextAlignment.Center;
+                hint.Margin = new Thickness(5, 8, 5, 12);
+                content.Children.Add(hint);
+                var paste = ActionButton("从剪贴板添加", null, false);
+                paste.HorizontalAlignment = HorizontalAlignment.Center;
+                paste.Click += delegate { PasteTask(); };
+                paste.ToolTip = "复制一条消息后点击，或按 Ctrl+Alt+Shift+D";
+                content.Children.Add(paste);
+                if (transfer != null && !store.HasStoredTasks)
+                {
+                    var import = ActionButton("从旧版导入", null, false);
+                    import.HorizontalAlignment = HorizontalAlignment.Center;
+                    import.Margin = new Thickness(0, 5, 0, 0);
+                    import.Click += delegate { EditBackupSettings(); };
+                    content.Children.Add(import);
+                }
+            }
             if (filter != ViewFilter.All || !categorySelection.ShowAll)
             {
                 var reset = ActionButton("清除筛选", null, false);
@@ -1500,9 +1562,16 @@ namespace DeskCard
             return state;
         }
 
-        private void Edit(TaskItem item, TaskItem parent)
+        private void Edit(TaskItem item, TaskItem parent, TaskItem draft = null, string warning = null)
         {
             string preferred = categorySelection.PreferredId;
+            bool suggested = false;
+            if (draft != null && item == null && parent == null)
+            {
+                bool manual = !String.IsNullOrEmpty(preferred);
+                preferred = SuggestCategory(draft.SourceText, preferred, categoryColors);
+                suggested = !manual && preferred != null;
+            }
             if (item == null && parent == null && categoryColors.Options().Count == 0)
             {
                 var addedCategory = AddCategory(this);
@@ -1514,14 +1583,18 @@ namespace DeskCard
             CategoryDefinition initialCategory = parent != null ? CategoryOf(parent) :
                 categoryColors.Resolve(TaskCategory.Work, preferred);
             var editor = new TaskEditor(this, item, parent != null,
-                filter == ViewFilter.Today ? today : (DateTime?)null,
-                filter == ViewFilter.Urgent ? Priority.Urgent : Priority.Normal, initialCategory.BaseCategory,
-                categoryColors, statuses, initialCategory.Id, AddCategory);
+                draft != null ? draft.DueDate : filter == ViewFilter.Today ? today : (DateTime?)null,
+                draft != null ? draft.Priority : filter == ViewFilter.Urgent ? Priority.Urgent : Priority.Normal,
+                initialCategory.BaseCategory, categoryColors, statuses, initialCategory.Id, AddCategory, draft, warning, suggested);
             if (editor.ShowDialog() != true)
                 return;
 
+            CommitTaskEdit(item, parent, editor.Result, editor.Deleted);
+        }
+
+        private void CommitTaskEdit(TaskItem item, TaskItem parent, TaskItem edited, bool deleted)
+        {
             var wasComplete = TaskCompletion.Capture(items, statuses);
-            TaskItem edited = editor.Result;
             if (edited != null)
             {
                 CategoryDefinition category = CategoryOf(edited);
@@ -1531,7 +1604,7 @@ namespace DeskCard
             }
 
             var siblings = parent == null ? items : parent.Steps;
-            if (editor.Deleted)
+            if (deleted)
                 siblings.Remove(item);
             else if (item != null)
                 siblings[siblings.IndexOf(item)] = edited;
@@ -1543,7 +1616,7 @@ namespace DeskCard
             today = DateTime.Today;
             TaskCompletion.Refresh(items, statuses, wasComplete, today, edited);
 
-            if (item == null && !editor.Deleted)
+            if (item == null && !deleted)
             {
                 var added = parent ?? edited;
                 if (!InCategory(added))
@@ -1552,6 +1625,7 @@ namespace DeskCard
                     SelectFilter(ViewFilter.All);
             }
             SaveAndRender();
+            CheckReminders();
         }
 
         private void EditCategoryColors()
@@ -1695,6 +1769,7 @@ namespace DeskCard
             try
             {
                 store.Save(items);
+                RememberDataFolder();
                 unsaved = false;
                 saveError = null;
                 RequestSync();

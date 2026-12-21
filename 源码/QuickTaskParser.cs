@@ -1,0 +1,339 @@
+using System;
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace DeskCard
+{
+    internal static partial class QuickTaskParser
+    {
+        internal const int MaxLength = 4096;
+        private const string Number = @"(?:[0-9]{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[零〇]?[零〇一二两三四五六七八九])";
+        private static readonly Regex Days = new Regex(
+            @"(?<![\d.第])(?<!\d:)(?:(?<year>[0-9]{4})[-/年])?(?<month>[0-9]{1,2})[月/-](?<day>[0-9]{1,2})(?!\d| *页)[日号]?" +
+            @"|(?<!\d)(?<year>[0-9]{4})\.(?<month>[0-9]{1,2})\.(?<day>[0-9]{1,2})(?!\d)[日号]?" +
+            @"|(?<!\d)(?:(?<monthShift>下|上|本|这)个?月 *)?(?<day>[0-9]{1,2})(?:日|号(?!楼|线|门|房|窗口|车厢|教室|会议室|实验室|厅|桌|站|馆|机|店|座|柜|车))" +
+            @"|(?<week>下下|上上|上|下|本|这)?(?:周|星期|礼拜)(?<dow>[一二三四五六日天])" +
+            @"|(?<!\d)(?<after>" + Number + @")天后|大后天|后天|明天|今天|[今明](?=[早晚])");
+        private static readonly Regex Times = new Regex(
+            // A period word can immediately follow the last digit of a calendar date.
+            // Only a bare hour needs the digit boundary.
+            @"(?:(?<period>凌晨|早上?|上午|中午|下午|傍晚|晚上?)|(?<!\d)) *(?:(?<approx>大概|大约|约莫) *)?(?<hour>" + Number +
+            @")(?::(?<minute>[0-9]{2})(?!\d)|[点时](?!间|候|时间|意见|建议|要求|问题|注意|说明|内容|钟后)" +
+            @"(?:(?<part>半|一刻|三刻)|(?<minute>" + Number + @")分|(?<minute>[0-9]{1,2}|[一二三四五]?十[一二三四五六七八九]?|[零〇][一二三四五六七八九])|钟)?)(?<approx>左右|前后)?");
+        private static readonly Regex BroadPeriod = new Regex(@"早上|上午|中午|下午(?!茶)|傍晚|晚上|(?<=[今明])[早晚]");
+        private static readonly Regex UnclearTime = new Regex(@"下班|周末|月底|稍后|凌晨|待定");
+        private static readonly Regex Relative = new Regex(@"(?<!\d)(半|" + Number + @")(?:个)?(小时|分钟)后");
+        private const string NotUrgent = @"不(?:用|要|必|太|算|需要)?(?:着急|紧急|加急|急)|别着急";
+        private static readonly Regex Contact = new Regex(
+            @"(?:给|通知|联系|交至|找|约|向)\s*([\u4e00-\u9fff]{1,3}?(?:老师|同学|经理|主任|教授|先生|女士|总(?!结|部|表))|[老小][\u4e00-\u9fff])");
+
+        private static readonly Regex SendRequest = new Regex(
+            @"^(?:把|将) *([^,;。!?]+?) *(发送|转发|发|提交|寄送|交|寄)给 *([\u4e00-\u9fff]+)$");
+
+        private static readonly Regex NamedMeeting = new Regex(
+            @"(?:召开|举行|举办|参加|出席|进行|开个|开一次) *(?<name>[^,;。.!?:、()]{1,48}?(?:会议|会)) *(?=$|[,;。.!(])");
+        private static readonly Regex MeetingChange = new Regex(@"取消|推迟|改期|延期|暂缓|延后|截止|最迟|\?");
+        private static readonly Regex OtherRequest = new Regex(@"筹备|准备|整理|联系|确认|撰写|起草|提交|报送|报名|发送|携带");
+
+        // Fallback for low-confidence titles. Keep the full task
+        // if it concerns preparing for, changing or reporting on the meeting.
+        private static string MeetingTitle(string title)
+        {
+            Match meeting = NamedMeeting.Match(title);
+            if (!meeting.Success || meeting.NextMatch().Success || MeetingChange.IsMatch(title)) return title;
+            string before = title.Substring(0, meeting.Index);
+            string after = title.Substring(meeting.Index + meeting.Length);
+            if (Regex.IsMatch(before, @"是否|能否|不再|无需|不能|不要|不必|[勿不前] *$") ||
+                OtherRequest.IsMatch(before) || OtherRequest.IsMatch(after))
+                return title;
+            return meeting.Groups["name"].Value.Trim();
+        }
+
+        private static string TaskTitle(string s, string contact, bool removedDate)
+        {
+            // Strip a salutation, but do not strip an instruction such as “联系张老师，…”.
+            string title = Regex.Replace(s, @"^(?!通知|联系|交给|发给|请|给|找|约|问|向)[\u4e00-\u9fff]{1,3}(?:老师|主任|先生|女士|同学|经理|教授)[,: ]+", "");
+            title = Regex.Replace(title, @"^(?:您好|你好|麻烦[您你]?|请(?!假|示|款|求)[您你]?|您|帮忙|帮我|记得|提醒我|务必|尽快|[ ,:])+", "");
+            if (removedDate)
+            {
+                title = Regex.Replace(title, @"^(?:在|于)? *(?:之前|以前|前(?!台|往|期|端|沿))[ ,:]*", "");
+                title = Regex.Replace(title, @"^的(?=.+)", "");
+            }
+
+            char[] end = { '!', '。', ',', '.', ' ', ';' };
+            title = Regex.Replace(title.TrimEnd(end), @"(?:谢谢您?|辛苦了)$", "").TrimEnd(end);
+            title = Regex.Replace(title, @"[,; ]+(?:比较|非常|有点|特别|暂时|很)?(?:紧急|着急|加急|重要|" + NotUrgent + @")$", "");
+            title = Regex.Replace(title, @"^把(.+)整理好发给", "整理并发送$1给");
+            // Only collapse a single, explicit recipient stored in the contact field.
+            // Additional people, instructions, and unrecognised names stay in the title.
+            if (!String.IsNullOrEmpty(contact))
+            {
+                var send = SendRequest.Match(title);
+                if (send.Success && send.Groups[3].Value == contact &&
+                    !Regex.IsMatch(send.Groups[1].Value, @"(?:后|好|完|并|再|确认|签字)$"))
+                {
+                    string action = send.Groups[2].Value;
+                    if (action == "发") action = "发送";
+                    if (action == "交") action = "提交";
+                    return action + send.Groups[1].Value.Trim();
+                }
+            }
+            return title.Trim();
+        }
+
+        private static int Num(string s)
+        {
+            int n;
+            if (s == "") return 0;
+            if (Int32.TryParse(s, out n)) return n;
+            s = s.Replace('两','二').Replace('〇','零');
+            n = s.IndexOf('十');
+            if (n >= 0) return (n == 0 ? 1 : Num(s.Substring(0,n))) * 10 + Num(s.Substring(n+1));
+            n = 0;
+            foreach (char c in s) n = n * 10 + "零一二三四五六七八九".IndexOf(c);
+            return n;
+        }
+
+        private static DateTime? Day(Match d, DateTime today)
+        {
+            var g = d.Groups;
+            if (g["day"].Success)
+            {
+                int y = g["year"].Success ? Num(g["year"].Value) : today.Year;
+                int m = g["month"].Success ? Num(g["month"].Value) : today.Month;
+                if (g["monthShift"].Success)
+                {
+                    string shift = g["monthShift"].Value;
+                    DateTime month = today.AddMonths(shift == "下" ? 1 : shift == "上" ? -1 : 0);
+                    y = month.Year;
+                    m = month.Month;
+                }
+                int v = Num(g["day"].Value);
+                if (y < 1 || m < 1 || m > 12 || v < 1 || v > DateTime.DaysInMonth(y,m)) return null;
+                return new DateTime(y,m,v);
+            }
+            int offset = 0;
+            if (g["dow"].Success)
+            {
+                offset = "一二三四五六日".IndexOf(g["dow"].Value.Replace('天','日')[0]) - ((int)today.DayOfWeek + 6) % 7;
+                string week = g["week"].Value;
+                if (week == "下下") offset += 14;
+                if (week == "上上") offset -= 14;
+                if (week == "上") offset -= 7;
+                if (week == "下" || (week == "" && offset < 0)) offset += 7;
+            }
+            else if (g["after"].Success) offset = Num(g["after"].Value);
+            else if (d.Value.StartsWith("明")) offset = 1;
+            else if (d.Value == "后天") offset = 2;
+            else if (d.Value == "大后天") offset = 3;
+            return today.AddDays(offset);
+        }
+
+        private static int ApproximateHour(string period)
+        {
+            switch (period)
+            {
+                case "早": case "早上": return 8;
+                case "上午": return 9;
+                case "中午": return 12;
+                case "下午": return 13;
+                case "傍晚": return 18;
+                default: return 19; // 晚、晚上
+            }
+        }
+
+        private static TimeSpan? ReadClock(Match t, out string warning)
+        {
+            warning = "";
+            var g = t.Groups;
+            int h = Num(g["hour"].Value);
+            string part = g["part"].Value, period = g["period"].Value;
+            int m = part == "半" ? 30 : part == "一刻" ? 15 : part == "三刻" ? 45 : Num(g["minute"].Value);
+            bool night = period == "晚" || period == "晚上";
+            bool morning = period == "上午" || period == "早" || period == "早上" || period == "凌晨";
+            if (h > 23 || m > 59)
+            {
+                warning = "时间无效，请核对";
+                return null;
+            }
+            if ((night && h == 12) || (morning && h > 12))
+            {
+                warning = "时段和时刻可能有歧义，请确认日期和时间";
+                return null;
+            }
+            if (((period == "下午" || period == "傍晚" || night) && h > 0 && h < 12) ||
+                (period == "中午" && h > 0 && h < 6)) h += 12;
+            if (period == "凌晨" && h == 12) h = 0;
+            if (period == "" && h >= 1 && h < 12 && !t.Value.Contains(":"))
+                warning = "请核对是上午还是下午";
+            return new TimeSpan(h,m,0);
+        }
+
+        // Notices copied from PDFs may contain extra spaces or a redundant weekday.
+        // If a stated weekday conflicts with the calendar, leave both dates for review.
+        private static string NormalizeNotice(string source, DateTime today)
+        {
+            string value = Regex.Replace(source, @"(?<=\d) +(?=[年月日点时分:])|(?<=[年月日点时:]) +(?=\d)", "");
+            value = Regex.Replace(value, @"(早上|上午|中午|下午|晚上|傍晚) *: *(?=\d)", "$1");
+            value = Regex.Replace(value, @"(?<!\d)(\d{4}) *([./-]) *(\d{1,2}) *\2 *(\d{1,2})(?!\d)", "$1$2$3$2$4");
+            value = Regex.Replace(value, @"(?<date>(?:\d{4}年)?\d{1,2}月\d{1,2}日|(?:\d{4}[-/])?\d{1,2}[-/]\d{1,2}|\d{4}\.\d{1,2}\.\d{1,2}) *\( *(?:本|这|下)?(?:周|星期)(?<weekday>[一二三四五六日天]) *\)",
+                delegate(Match note) {
+                    string dateText = note.Groups["date"].Value;
+                    var match = Days.Match(dateText);
+                    DateTime? day = match.Success ? Day(match, today) : null;
+                    int stated = "日一二三四五六".IndexOf(note.Groups["weekday"].Value.Replace('天', '日')[0]);
+                    return day.HasValue && (int)day.Value.DayOfWeek == stated ? dateText : note.Value;
+                });
+            return value;
+        }
+
+        private static readonly Regex DateWindow = new Regex(
+            @"^(?<action>[^,;。:]{1,40}?)(?:起始|开始|开放)时间 *(?:为|:) *(?<start>[^,;。]{1,40})[,;] *" +
+            @"截止时间(?:\([^()]{1,32}\))? *(?:为|:) *(?<end>[^,;。]{1,40})[。.]?$");
+
+        internal static TaskItem Parse(string text, DateTime now, out string warning)
+        {
+            if (String.IsNullOrWhiteSpace(text) || text.Length > MaxLength) throw new ArgumentException("text");
+            var selected = NoticeFocus.Extract(text, now, out warning);
+            return selected ?? ParseSingle(text, now, out warning);
+        }
+
+        private static TaskItem ParseSingle(string text, DateTime now, out string warning)
+        {
+            warning = "";
+            var item = new TaskItem { SourceText = text, State = WorkState.Doing };
+            string s = Regex.Replace(text.Normalize(NormalizationForm.FormKC), @"\s+", " ").Trim();
+            s = NormalizeNotice(s, now.Date);
+            var window = DateWindow.Match(s);
+            bool explicitDeadline = window.Success && Days.IsMatch(window.Groups["start"].Value) &&
+                Days.IsMatch(window.Groups["end"].Value) &&
+                !Days.IsMatch(window.Groups["action"].Value) && !Times.IsMatch(window.Groups["action"].Value);
+            if (explicitDeadline)
+                s = window.Groups["end"].Value + " " + window.Groups["action"].Value;
+            if (!Regex.IsMatch(s, NotUrgent))
+                item.Priority = Regex.IsMatch(s, "紧急(?!预案|联系|程度)|加急|着急|立刻|马上|务必") ? Priority.Urgent :
+                    Regex.IsMatch(s, "(?<!不)重要|尽快|优先") ? Priority.Medium : Priority.Normal;
+            var contact = Contact.Match(s);
+            if (contact.Success) item.ContactName = contact.Groups[1].Value;
+            var fields = NoticeFieldModel.Predict(text);
+            var d = Days.Match(CalendarText(s, fields));
+            var t = Times.Match(s);
+            var r = Relative.Match(s);
+            bool removedDate = false;
+            bool overlap = d.Success && t.Success && t.Index < d.Index + d.Length && d.Index < t.Index + t.Length;
+            bool many = overlap || d.NextMatch().Success || t.NextMatch().Success || r.NextMatch().Success || (r.Success && (d.Success || t.Success));
+            string extractedTitle = "";
+            Match calendar = d, clockSpan = t;
+            if (!explicitDeadline && !overlap && !r.Success)
+            {
+                var dateField = ReadField(fields, 1, Days, d, now.Date);
+                var timeField = ReadField(fields, 2, Times, t, now.Date);
+                if (dateField.Success) calendar = dateField;
+                if (timeField.Success) clockSpan = timeField;
+                bool interval = !d.NextMatch().Success && dateField.Success && StartsInterval(s, t, timeField);
+                // A conflicting weekday still allows a title and a location.
+                // Never choose a date or reminder from that disagreement.
+                bool singleNotice = fields.Spans[1] <= 1 && fields.Spans[2] <= 1 &&
+                    !MeetingChange.IsMatch(s) && Regex.IsMatch(s,
+                        @"\((?:本|这|下)?(?:星期|周)[一二三四五六日天]\)|(?:周|星期)[一二三四五六日天] *\((?:\d+月)?\d+日\)");
+                if (!many || interval || singleNotice)
+                {
+                    extractedTitle = NoticeTitle(fields, s, item);
+                    if (interval && extractedTitle.Length != 0) many = false;
+                }
+            }
+            if (many)
+            {
+                string action;
+                if (!overlap && TryNoticeDeadline(s, now, item, out action))
+                {
+                    extractedTitle = "";
+                    item.Location = null;
+                    s = action;
+                    warning = "通知含多个时间，已选明确的截止时间，请核对。";
+                }
+                else warning = "有多个时间，请手动确认截止日期和时间";
+            }
+            else if (r.Success)
+            {
+                string n = r.Groups[1].Value;
+                DateTime due = now.AddMinutes((n == "半" ? 0.5 : Num(n)) * (r.Groups[2].Value == "小时" ? 60 : 1));
+                item.DueDate = due.Date;
+                item.DueTime = due.ToString("HH:mm", CultureInfo.InvariantCulture);
+                s = Relative.Replace(s, "", 1);
+            }
+            else
+            {
+                if (d.Success)
+                {
+                    item.DueDate = Day(calendar, now.Date);
+                    if (!item.DueDate.HasValue) warning = "日期无效，请核对";
+                }
+                TimeSpan? clock = null;
+                Match period = BroadPeriod.Match(s);
+                bool estimated = false;
+                if (period.Success && (period.NextMatch().Success ||
+                    (t.Success && (period.Index < t.Index || period.Index >= t.Index + t.Length))))
+                {
+                    warning = "时段和时刻不够明确，请手动确认时间";
+                }
+                else if (t.Success)
+                {
+                    string clockWarning;
+                    clock = ReadClock(clockSpan, out clockWarning);
+                    estimated = t.Groups["approx"].Success && period.Success;
+                    if (warning == "") warning = clockWarning;
+                    if (!d.Success && clock.HasValue) warning = "请确认截止日期";
+                }
+                else if (warning == "")
+                {
+                    if (UnclearTime.IsMatch(s) || (period.Success && (!item.DueDate.HasValue || Regex.IsMatch(s, @"\d *:"))))
+                        warning = "时间不明确，请核对";
+                    else if (period.Success)
+                    {
+                        clock = TimeSpan.FromHours(ApproximateHour(period.Value));
+                        estimated = true;
+                        t = period;
+                    }
+                }
+                if (clock.HasValue) item.DueTime = clock.Value.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
+                if (warning == "" && item.DueDate.HasValue)
+                {
+                    removedDate = true;
+                    // Remove by original offsets: re-matching could join unrelated numbers.
+                    if (t.Success && t.Index > d.Index) s = s.Remove(t.Index, t.Length);
+                    s = s.Remove(d.Index, d.Length);
+                    if (t.Success && t.Index < d.Index) s = s.Remove(t.Index, t.Length);
+                    bool past = clock.HasValue ? item.DueDate.Value.Add(clock.Value) < now : item.DueDate.Value < now.Date;
+                    if (estimated)
+                        warning = "「" + t.Value.Trim() + "」按 " + item.DueTime + " 估算，" +
+                            (past ? "该时间已过，请修改。" : "可修改。");
+                    else if (past)
+                        warning = clock.HasValue ? "截止时间已过，请核对" : "截止日期已过，请核对";
+                }
+            }
+
+            string title = TaskTitle(s, item.ContactName, removedDate);
+            if (extractedTitle.Length != 0)
+                title = extractedTitle;
+            else if (removedDate && !explicitDeadline) title = MeetingTitle(title);
+            if (String.IsNullOrWhiteSpace(title))
+            {
+                title = Regex.Replace(text, @"\s+", " ").Trim();
+                if (warning == "") warning = "未识别到任务内容，请填写标题";
+            }
+            if (title.Length > 120)
+            {
+                title = title.Substring(0, Char.IsHighSurrogate(title[118]) ? 118 : 119) + "…";
+                warning += " 标题已缩短，请核对原文。";
+            }
+            item.Title = title;
+            item.ReminderEnabled = item.DueDate.HasValue && !String.IsNullOrEmpty(item.DueTime);
+            item.ReminderLeadMinutes = item.ReminderEnabled ? TaskReminders.DefaultLead(item.Title, extractedTitle == "" ? null : text) : 0;
+            if (explicitDeadline && String.IsNullOrEmpty(warning))
+                warning = "通知含起始和截止时间，已选截止时间，请核对。";
+            return item;
+        }
+    }
+}

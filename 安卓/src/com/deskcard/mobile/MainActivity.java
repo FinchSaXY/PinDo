@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -29,6 +30,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -67,6 +69,9 @@ public final class MainActivity extends Activity {
     private Session session;
     private TaskBoard board;
     private CardEditor editor;
+    private String pendingText;
+    private NoticeParser.Result parsed;
+    private boolean externalCapture, savingCapture;
     private AlertDialog profilePrompt;
     private static final int EDIT_IMAGE = 2218;
 
@@ -88,12 +93,111 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedState) {
         super.onCreate(savedState);
+        Intent incoming = getIntent();
+        externalCapture = incoming != null && TextCapture.accepts(incoming.getAction());
+        if (externalCapture) {
+            // Never send a replacement back to the source selection, even for editable text.
+            setResult(RESULT_CANCELED);
+            if ((savedState != null && savedState.getBoolean("captureSubmitted"))
+                    || (incoming.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+                finish();
+                return;
+            }
+            String original = TextCapture.read(incoming);
+            if (original == null) {
+                Toast.makeText(this, "请选取 1 至 4096 个字符的纯文字", Toast.LENGTH_LONG).show();
+                finish();
+                return;
+            }
+            parseText(original);
+        }
         String lastError = TaskApplication.previousError(this);
         if (lastError != null) {
             showLastError(lastError);
             return;
         }
         openTasks();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        if (externalCapture) out.putBoolean("captureSubmitted", savingCapture);
+        super.onSaveInstanceState(out);
+    }
+
+    void pasteTask() {
+        if (!available() || editor != null || pendingText != null) return;
+        String text = null;
+        try {
+            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+            if (clipboard != null) text = TextCapture.clip(clipboard.getPrimaryClip());
+        } catch (RuntimeException denied) { /* Foreground clipboard access may be disabled. */ }
+        receiveText(text);
+    }
+
+    boolean receiveText(String text) {
+        if (text == null) {
+            Toast.makeText(this, "请选择一段不超过 4096 字符的纯文字", Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        if (!available() || editor != null || pendingText != null || savingCapture) return false;
+        parseText(text);
+        return true;
+    }
+
+    private void parseText(String text) {
+        pendingText = text;
+        Session.IO.execute(() -> {
+            NoticeParser.Result result;
+            try { result = NoticeParser.parse(text); }
+            catch (RuntimeException | LinkageError invalid) {
+                Session.MAIN.post(this::failedCapture);
+                return;
+            }
+            Session.MAIN.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                parsed = result;
+                tryOpenCapture();
+            });
+        });
+    }
+
+    private void failedCapture() {
+        if (isDestroyed() || isFinishing()) return;
+        pendingText = null;
+        parsed = null;
+        Toast.makeText(this, "这段文字暂时无法识别，请缩短后重试", Toast.LENGTH_LONG).show();
+        if (externalCapture) finish();
+        if (session != null) session.pumpSync();
+    }
+
+    private void tryOpenCapture() {
+        if (!resumed || session == null || parsed == null || !available() || editor != null
+                || session.owner != this || isDestroyed() || isFinishing()) return;
+        NoticeParser.Result result = parsed;
+        parsed = null;
+        pendingText = null;
+        try {
+            editor = new CardEditor(this, session.data, null, null, null, "all", mutation -> {
+                if (savingCapture) return;
+                savingCapture = true;
+                session.change(mutation, ok -> {
+                    if (isDestroyed() || isFinishing()) return;
+                    if (ok) {
+                        Toast.makeText(this, "已添加到 PinDo", Toast.LENGTH_SHORT).show();
+                        if (externalCapture) finish();
+                    }
+                    savingCapture = false;
+                });
+            }, () -> {
+                editor = null;
+                if (externalCapture && !savingCapture && !isChangingConfigurations()) finish();
+                session.pumpSync();
+            }, result);
+            editor.show();
+        } catch (IllegalArgumentException invalid) {
+            editor = null;
+            failedCapture();
+        }
     }
 
     private void openTasks() {
@@ -147,11 +251,54 @@ public final class MainActivity extends Activity {
         if (sharedSession != null) sharedSession.cancelBackgroundSync(completion);
     }
 
+    static void refreshAlerts(Context context, Runnable done) {
+        Context app = context.getApplicationContext();
+        Session.IO.execute(() -> {
+            AtomicFile storage = new AtomicFile(new File(app.getFilesDir(), "task-data.zip"));
+            try (InputStream input = storage.openRead()) {
+                ReminderReceiver.update(app, TaskData.readStored(input).data);
+            } catch (IOException | RuntimeException ignored) {
+                // First run or unreadable board. Never replace data when refreshing alarms.
+            } finally { done.run(); }
+        });
+    }
+
+    void phoneReminders() {
+        boolean enabled = ReminderReceiver.enabled(this);
+        new AlertDialog.Builder(this).setTitle("手机提醒")
+            .setMessage("仅提醒已设置日期、时刻且启用提醒的任务。通知显示任务名、时刻和地点。系统省电或后台限制可能造成延迟。关闭手机提醒不影响电脑。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton(enabled ? "关闭手机提醒" : "开启手机提醒", (dialog,which) -> {
+                if (!enabled && Build.VERSION.SDK_INT >= 33 &&
+                        checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 303);
+                } else togglePhone(!enabled);
+            }).show();
+    }
+
+    private void togglePhone(boolean enabled) {
+        if (enabled && !getSystemService(android.app.NotificationManager.class).areNotificationsEnabled()) {
+            Toast.makeText(this, "请先在系统设置中允许 PinDo 通知", Toast.LENGTH_LONG).show();
+            return;
+        }
+        ReminderReceiver.enable(this, enabled);
+        Toast.makeText(this, enabled ? "已开启手机提醒" : "已关闭手机提醒", Toast.LENGTH_SHORT).show();
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == 303) togglePhone(results.length > 0 &&
+            results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         resumed = true;
         if (session == null) return;
+        session.owner = this;
+        render();
         showReplacementPrompt();
         foregroundSync.run();
     }
@@ -238,10 +385,11 @@ public final class MainActivity extends Activity {
                 session.operation == null && session.error);
         renderSyncSettings();
         showReplacementPrompt();
+        tryOpenCapture();
     }
 
     void taskEditor(String taskId, String parentId, String category, String filter) {
-        if (!available() || editor != null) return;
+        if (!available() || editor != null || pendingText != null) return;
         editor = new CardEditor(this, session.data, taskId, parentId, category, filter, this::mutate, () -> {
             editor = null;
             session.pumpSync();
@@ -594,7 +742,10 @@ public final class MainActivity extends Activity {
                 File base = storage.getBaseFile();
                 File backup = new File(base.getPath() + ".bak");
                 try (InputStream stream = storage.openRead()) {
-                    return TaskData.readStored(stream);
+                    TaskData.Stored loaded = TaskData.readStored(stream);
+                    backupPreUpgrade(base);
+                    ReminderReceiver.update(context, loaded.data);
+                    return loaded;
                 } catch (FileNotFoundException failure) {
                     if (base.exists() || backup.exists()) {
                         throw failure;
@@ -609,6 +760,26 @@ public final class MainActivity extends Activity {
                 invalidSyncState = loaded.invalidSyncState;
                 readConflictCount();
             });
+        }
+
+        // One private, byte-identical recovery copy before the first 0.5 write.
+        // Never mix this with a user-exported archive or a cloud snapshot.
+        private void backupPreUpgrade(File base) throws IOException {
+            AtomicFile snapshot = new AtomicFile(new File(context.getFilesDir(), "before-0.5.0.zip"));
+            if (snapshot.getBaseFile().isFile()) return;
+            FileOutputStream out = snapshot.startWrite();
+            try (InputStream input = new java.io.FileInputStream(base)) {
+                byte[] buffer = new byte[16384];
+                int n;
+                while ((n = input.read(buffer)) != -1) out.write(buffer, 0, n);
+                out.getFD().sync();
+            } catch (IOException | RuntimeException failure) {
+                snapshot.failWrite(out);
+                throw failure;
+            }
+            snapshot.finishWrite(out);
+            if (!snapshot.getBaseFile().isFile() || snapshot.getBaseFile().length() != base.length())
+                throw new IOException("Backup incomplete");
         }
 
         private void loadAccount() {
@@ -836,7 +1007,7 @@ public final class MainActivity extends Activity {
 
         private boolean canApplySync() {
             return operation == null && importCandidate == null && !exportPickerOpen
-                && (owner == null || (owner.editor == null && owner.profilePrompt == null
+                && (owner == null || (owner.editor == null && owner.pendingText == null && owner.profilePrompt == null
                     && (owner.board == null || !owner.board.interacting())));
         }
 
@@ -929,7 +1100,12 @@ public final class MainActivity extends Activity {
         }
 
         void change(Consumer<TaskData> change) {
+            change(change, ignored -> {});
+        }
+
+        void change(Consumer<TaskData> change, Consumer<Boolean> done) {
             if (data == null || operation != null || importCandidate != null) {
+                done.accept(false);
                 return;
             }
             TaskData current = data;
@@ -939,8 +1115,9 @@ public final class MainActivity extends Activity {
                 return save(next, invalidSyncState ? null : syncState);
             }, saved -> {
                 data = saved;
+                done.accept(true);
                 queueSync();
-            });
+            }, () -> done.accept(false));
         }
 
         void receiveDocument(int request, Uri uri) {
@@ -1039,6 +1216,7 @@ public final class MainActivity extends Activity {
                 || new File(base.getPath() + ".bak").exists()) {
                 throw new IOException("Task data was not committed");
             }
+            ReminderReceiver.update(context, next);
             return next;
         }
 

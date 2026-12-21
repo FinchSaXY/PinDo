@@ -155,14 +155,17 @@ namespace DeskCard
                 Focusable = false,
                 Template = DeadlineTrackTemplate
             };
-            string details = "到期日 " + dueDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " · " + deadline.Label;
+            string clock = String.IsNullOrEmpty(item.DueTime) ? "" : " " + item.DueTime;
+            string details = "到期日 " + dueDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + clock + " · " + deadline.Label;
+            if (clock != "" && !completed)
+                details += item.ReminderEnabled ? " · " + TaskReminders.LeadLabel(TaskReminders.Lead(item)) : " · 不提醒";
             if (!completed && deadline.DaysRemaining > 0 && deadline.DaysTotal > 0)
                 details += String.Format(Chinese, " · 剩余 {0:P0}（{1}/{2} 天）",
                     deadline.FractionRemaining, deadline.DaysRemaining, deadline.DaysTotal);
             AutomationProperties.SetName(bar, item.Title + "：到期倒计时");
             AutomationProperties.SetHelpText(bar, details);
 
-            var label = Text(deadline.Label, 10, TaskEditor.Brush(0x28473F), FontWeights.SemiBold);
+            var label = Text(deadline.Label + clock, 10, TaskEditor.Brush(0x28473F), FontWeights.SemiBold);
             var badge = Surface(track, 4, null);
             badge.Child = label;
             badge.Padding = new Thickness(5, 0, 5, 0);

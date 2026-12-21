@@ -1,4 +1,4 @@
-﻿# 默认仅打印示例。加上 -Apply 和 -PinDoDir 后才会调用本机的每日更新脚本。
+# 默认仅打印示例。加上 -Apply 和 -PinDoDir 后才会调用本机的每日更新脚本。
 [CmdletBinding()]
 param(
     [string] $PinDoDir,
@@ -41,13 +41,13 @@ if (-not $Apply) {
     return
 }
 
-if ([string]::IsNullOrWhiteSpace($PinDoDir)) { throw '提交时请用 -PinDoDir 指定 PinDo.exe 所在的目录。' }
+if ([string]::IsNullOrWhiteSpace($PinDoDir)) { throw '提交时请用 -PinDoDir 指定 PinDo-Preview.exe 所在的目录。' }
 $folder = (Resolve-Path -LiteralPath $PinDoDir).ProviderPath
 $entry = Join-Path $folder '每日更新.ps1'
-foreach ($file in @($entry, (Join-Path $folder 'PinDo.exe'))) {
+foreach ($file in @($entry, (Join-Path $folder 'PinDo-Preview.exe'))) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "缺少文件 $file" }
 }
-if (-not (Test-Path -LiteralPath (Join-Path $folder '桌面任务卡片数据\tasks.json') -PathType Leaf)) {
+if (-not (Test-Path -LiteralPath (Join-Path $folder 'PinDo-Preview-Data\tasks.json') -PathType Leaf)) {
     throw '请先在该目录打开 PinDo，手动新建并保存一条任务。'
 }
 & $entry @batch

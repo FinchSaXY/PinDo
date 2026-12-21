@@ -2,20 +2,49 @@
 
 <h1 align="center">PinDo</h1>
 
-<p align="center"><strong>把待办钉在 Windows 桌面，抬眼就知道下一步做什么。</strong></p>
-<p align="center">离线可用 · 无需注册 · 支持 Android · 可选坚果云双向同步</p>
+<p align="center"><strong>把通知变成待办，钉在 Windows 桌面，带到手机上。</strong></p>
+<p align="center">离线识别中文通知 · 无需注册 PinDo · 会议提前提醒 · 可选坚果云双向同步</p>
 
 <p align="center">
-  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.4.1/PinDo-v0.4.1-Windows.zip">下载 Windows 版（ZIP）</a></strong>　·　
-  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.4.1/PinDo-v0.4.1-Android.apk">下载安卓版（APK）</a></strong>　·　
-  <a href="https://github.com/FinchSaXY/PinDo/releases/latest">最新版本与校验值</a>
+  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.0/PinDo-v0.5.0-Windows.zip">下载 Windows 版（ZIP）</a></strong>　·　
+  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.0/PinDo-v0.5.0-Android.apk">下载安卓版（APK）</a></strong>　·　
+  <a href="https://github.com/FinchSaXY/PinDo/releases/tag/v0.5.0">v0.5.0 更新说明与校验值</a>
 </p>
 
 <p align="center">
-  <a href="docs/getting-started.md">第一次使用</a>　·　
+  <a href="docs/getting-started.md">图文入门</a>　·　
+  <a href="docs/getting-started.md#备份和升级">从旧版升级</a>　·　
   <a href="坚果云同步使用说明.md">同步电脑和手机</a>　·　
   <a href="docs/codex.md">用 Codex 整理待办</a>
 </p>
+
+## 收到一长段通知，怎么记？
+
+试着复制这四行。签到、开课和结束写在一起时，PinDo 会尝试找出主活动，从正文和单列的地点里提取信息。
+
+```text
+关于举办项目管理培训的通知
+培训时间：明天 14:00
+13:45 签到，14:00 正式开始，16:00 结束。
+培训地点：综合楼302室
+```
+
+两端都会把这条通知识别为 **项目管理培训**。明天 14:00 在综合楼302室开课，提前 15 分钟，13:45 提醒。任务里保留原文，临出门想查签到要求，可以直接翻回来看。
+
+| 在哪里用 | 怎么添加 | 什么时候保存 |
+| --- | --- | --- |
+| Windows 10 / 11 | 双击或拖动选中文字，在选区上右击，点「＋ 添加到 PinDo」。应用支持系统选区时也可用 Ctrl+A。 | 点一次就保存。想先预览，复制后按 Ctrl+Alt+Shift+D。 |
+| Android 8.0 及以上 | **长按消息 → 全选并复制 → 打开 PinDo → 粘贴添加**。可以复制整条通知。 | 核对名称、时间和地点，点「添加」才保存。 |
+
+**手机上推荐直接复制。** 微信、记事本等应用里，即使能选中文字，分屏也可能拖不进 PinDo。系统选词、分享和拖放都受设备与来源应用限制，属于可选尝试。无需开启悬浮窗或无障碍服务。[安卓操作说明](安卓/使用说明.md)
+
+**电脑上找不到右键入口？** 请先确认 PinDo 正在运行、设置中的「划词右键」已开启。部分应用无法提供选区，可改用复制后预览。要在 Chrome 或 Edge 的网页菜单里直接看到入口，可以安装[可选扩展](浏览器右键/README.md)。
+
+一次识别一条任务，最多 4096 个字符。遇到多场活动、改期或报名截止，请核对结果。电脑打开带原文的任务，可点「重新识别」处理整段，也可以只选中原文中的一句再识别，点「保存」生效。相对日期按操作当天计算。
+
+## 开会前有人提醒，平时抬眼看进度
+
+有明确日期和时刻的会议、培训、讲座通常提前 15 分钟提醒，普通任务默认到点提醒。可在任务里修改或关闭。Windows 需要保持程序运行。手机还要在「设置 → 手机提醒」开启通知并允许系统权限，省电策略可能延迟提醒。
 
 **离周会还有三天，幻灯片今天就要交。** 在 PinDo 里，你可以给「准备项目周会」和下面的每一步分别设到期日。点「今天」，展开周会，就能看到「制作汇报幻灯片」。勾掉一步，项目进度跟着更新，省得在每日清单里再抄一遍。
 
@@ -24,6 +53,8 @@
   &nbsp;&nbsp;
   <img src="docs/images/android.png" height="482" alt="Android 应用内的同一张看板，保留了分类颜色、子任务和进度。">
 </p>
+
+*上图展示看板与子任务，使用示例数据。新版手机看板底部增加了「粘贴添加」。*
 
 ## 哪些操作可以省下来？
 
@@ -37,14 +68,14 @@
 
 | 平台 | 第一次打开 |
 | --- | --- |
-| Windows 10 / 11（建议） | 完整解压 ZIP 到有写入权限的文件夹，双击 `PinDo.exe`。需要 .NET Framework 4.8。 |
-| Android 8.0 及以上 | 在手机上下载 APK，核对来源和校验值后安装。打开应用即可看到看板。 |
+| Windows 10 / 11（建议） | 完整解压 ZIP 到有写入权限的文件夹，进入「划词预览版」，双击 `PinDo-Preview.exe`（文件版本 0.5.0.9）。需要 .NET Framework 4.8。 |
+| Android 8.0 及以上 | 在手机上下载 APK，核对来源和校验值后安装。本版内部版本号为 8，可覆盖本仓库旧版。 |
 
 点「添加任务」就能开始。日常使用只需本机，**不用注册 PinDo 账号、配置大模型或填写 API 密钥**。第一次试用可以跟着[图文入门教程](docs/getting-started.md)做一遍上面的周会清单。升级前请先[备份数据](docs/getting-started.md#备份和升级)。
 
 ## 同步和自动化（可选）
 
-**多台设备用同一张看板**　电脑进「设置 → 坚果云同步」，手机点「同步」，用同一坚果云账号和各自的应用密码连接。[查看配置步骤和同步范围](坚果云同步使用说明.md)。删除也会同步。云端文件没有额外的端到端加密，安卓后台同步可能受省电设置影响。
+**多台设备用同一张看板**　电脑进「设置 → 坚果云同步」，手机点「同步」，用同一坚果云账号和各自的应用密码连接。[查看配置步骤和同步范围](坚果云同步使用说明.md)。原文和地点也会同步。敏感消息建议先预览并清空原文再保存。删除也会同步。云端文件没有额外的端到端加密，安卓后台同步可能受省电设置影响。
 
 **从会议笔记整理待办**　Windows 版附带本地脚本。可以让 Codex 从指定笔记提取行动项，或用自己的脚本批量更新进度。先预览，再决定是否写入。写入后的变更会标为「待确认」，开启同步时可能在确认前传到其他设备。[试用示例和可复制的提示词](docs/codex.md)。
 
@@ -52,4 +83,4 @@
 
 Windows 使用 C# 和 WPF，Android 使用 Java 原生界面。参见[构建与测试](docs/build.md)和[同步协议](同步协议.md)。欢迎[反馈问题](https://github.com/FinchSaXY/PinDo/issues)，请使用虚构任务，移除账号、同步文件、私人笔记和截图中的个人信息。
 
-PinDo 采用 [MIT 许可证](LICENSE)。Android 包含 Gson 2.10，详见[第三方声明](THIRD-PARTY-NOTICES.txt)和 [Apache 2.0 许可证](LICENSE-Apache-2.0.txt)。
+PinDo 代码采用 [MIT 许可证](LICENSE)。公开通知样本标明来源，第三方原文的权利归原权利人所有。Android 包含 Gson 2.10，详见[第三方声明](THIRD-PARTY-NOTICES.txt)和 [Apache 2.0 许可证](LICENSE-Apache-2.0.txt)。

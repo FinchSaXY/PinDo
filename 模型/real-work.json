@@ -1,0 +1,65 @@
+[
+  {
+    "url": "https://www.jty.edu.cn/info/1004/14356.htm",
+    "source": "吉林铁道职业技术大学",
+    "excerpt": "报送内容须经主管校领导、联系点校领导同意",
+    "task": "核准年度总结和明年计划后，12月10日下班前发出电子稿。",
+    "split": "train"
+  },
+  {
+    "url": "https://jwc.sdtbu.edu.cn/info/1887/7940.htm",
+    "source": "山东工商学院教务处",
+    "excerpt": "关于做好期末考试命题工作的通知",
+    "task": "课程结束前两周提交期末试题，印卷前先填好审批表。",
+    "split": "train"
+  },
+  {
+    "url": "https://gyzc.nwu.edu.cn/info/1004/3863.htm",
+    "source": "西北大学国有资产管理处",
+    "excerpt": "关于开展2025年度固定资产清查盘点工作的通知",
+    "task": "核实部门设备的账目和实物，12月31日中午12点前把盘点表和报告交给资产管理科。",
+    "split": "train"
+  },
+  {
+    "url": "https://cbip.xa.gov.cn/xwzx/tzgg/2007753217265897473.html",
+    "source": "西安浐灞国际港经济发展改革局",
+    "excerpt": "法人单位从业人员人数及工资总额数据",
+    "task": "1月30日前登录统计平台，填报本单位去年的从业人数和工资总额。",
+    "split": "train"
+  },
+  {
+    "url": "https://jxgl.smu.edu.cn/info/1061/111955.htm",
+    "source": "南方医科大学教务处",
+    "excerpt": "前将参加回执（附件 3）报教务处",
+    "task": "定好参加排课培训的名单，6月25日16:00前给教务处交回执。",
+    "split": "train"
+  },
+  {
+    "url": "https://www.yantian.gov.cn/yttjj/gkmlpt/content/12/12212/post_12212431.html",
+    "source": "深圳市盐田区统计局",
+    "excerpt": "对企业填报的数据进行初步审核",
+    "task": "排查报表中波动较大的数据，向企业核实原因并把台账反馈给统计部门。",
+    "split": "train"
+  },
+  {
+    "url": "https://dbxb.hebiace.edu.cn/info/1029/1349.htm",
+    "source": "河北建筑工程学院",
+    "excerpt": "由部门、院系负责人签字并加盖单位公章",
+    "task": "12月1日前把负责人签字盖章的纸质材料送到校办，电子版另发邮件。",
+    "split": "test"
+  },
+  {
+    "url": "https://jwc.jxnu.edu.cn/Portal/ArticlesView.aspx?id=13856",
+    "source": "江西师范大学教务处",
+    "excerpt": "各学院明确1名教学秘书作为主要业务联系人",
+    "task": "选派一名教学秘书参加新教务系统培训，后续由这位联系人统一反馈问题。",
+    "split": "test"
+  },
+  {
+    "url": "https://gzb.cug.edu.cn/info/1015/1366.htm",
+    "source": "中国地质大学（武汉）",
+    "excerpt": "有闲置资产的填写《闲置固定资产信息表》",
+    "task": "把闲置设备单独列张表，连同清查结果一起交财务与资产管理部。",
+    "split": "test"
+  }
+]

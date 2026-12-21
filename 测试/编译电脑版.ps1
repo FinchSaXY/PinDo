@@ -1,13 +1,13 @@
 ﻿param(
     [Parameter(Mandatory=$true)][string] $Output,
-    [string] $TestSource,
+    [string[]] $TestSource,
     [string] $EntryPoint
 )
 $ErrorActionPreference = 'Stop'
 $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
-$refs = @('WindowsBase', 'PresentationCore', 'PresentationFramework', 'UIAutomationTypes') |
+$refs = @('WindowsBase', 'PresentationCore', 'PresentationFramework', 'UIAutomationTypes', 'UIAutomationClient') |
     ForEach-Object { '/r:' + (Join-Path $framework "WPF/$_.dll") }
-$refs += '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:System.Runtime.Serialization.dll',
+$refs += '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:System.Runtime.Serialization.dll', '/r:Accessibility.dll',
     '/r:System.Xml.dll', '/r:System.Xaml.dll', '/r:System.Web.Extensions.dll', '/r:System.Security.dll',
     '/r:System.Xml.Linq.dll', '/r:System.Net.Http.dll'
 $sources = @(Get-ChildItem -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) '源码') -Filter '*.cs' |

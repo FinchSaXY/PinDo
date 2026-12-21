@@ -1,0 +1,7 @@
+{
+  "name": "cn.pindo.selection.preview",
+  "description": "PinDo 0.5.0 selection bridge",
+  "path": "PinDo.Selection.exe",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://kehnghaoaapglhfndnkfbiggoekialkm/"]
+}

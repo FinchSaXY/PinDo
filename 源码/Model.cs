@@ -72,6 +72,27 @@ namespace DeskCard
         [DataMember]
         public DateTime? DueDate { get; set; }
 
+        // Keep date-only serialization compatible with existing boards and Android.
+        [DataMember(EmitDefaultValue = false)]
+        public string DueTime { get; set; }
+
+        // Missing on older boards. A date by itself never opts a task into reminders.
+        [DataMember(EmitDefaultValue = false)]
+        public bool ReminderEnabled { get; set; }
+
+        // DueTime stays the actual event time. Older reminders run at that time.
+        [DataMember(EmitDefaultValue = false)]
+        public int ReminderLeadMinutes { get; set; }
+
+        [DataMember(EmitDefaultValue = false)]
+        public string ContactName { get; set; }
+
+        [DataMember(EmitDefaultValue = false)]
+        public string Location { get; set; }
+
+        [DataMember(EmitDefaultValue = false)]
+        public string SourceText { get; set; }
+
         [DataMember(EmitDefaultValue = false)]
         public DateTime? CreatedDate { get; set; }
 

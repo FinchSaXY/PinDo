@@ -1,0 +1,86 @@
+[
+  {
+    "url": "https://www.nsfc.gov.cn/p1/3381/2824/66780.html",
+    "source": "国家自然科学基金委员会",
+    "excerpt": "对结题材料进行审核并逐项确认",
+    "task": "2025年2月24日16时前在线审核科学基金项目结题材料。",
+    "split": "train"
+  },
+  {
+    "url": "https://www.nsfc.gov.cn/p1/3381/2824/99667.html",
+    "source": "国家自然科学基金委员会",
+    "excerpt": "面上项目、青年科学基金项目（C类）申请书",
+    "task": "从基金系统下载新版申请书，按新框架填报面上项目。",
+    "split": "train"
+  },
+  {
+    "url": "https://fddi.fudan.edu.cn/f3/7c/c18989a717692/page.htm",
+    "source": "复旦大学",
+    "excerpt": "提交课题成果的时间",
+    "task": "2025年12月31日前交齐中拉合作课题的研究报告、工作论文和决策咨询专报。",
+    "split": "train"
+  },
+  {
+    "url": "https://www.sjtu.edu.cn/tg/20250303/207659.html",
+    "source": "上海交通大学",
+    "excerpt": "第二届碳中和国际学术会议征稿通知",
+    "task": "2025年4月30日前向碳中和学术会议投稿两页论文摘要。",
+    "split": "train"
+  },
+  {
+    "url": "https://www.seiee.sjtu.edu.cn/via/index_news/11340.html",
+    "source": "上海交通大学",
+    "excerpt": "提交论文终稿截止日期",
+    "task": "2025年3月1日前提交先进传感与空间智能研讨会的英文论文终稿。",
+    "split": "train"
+  },
+  {
+    "url": "https://www.sjtu.edu.cn/tg/20250623/211968.html",
+    "source": "上海交通大学",
+    "excerpt": "论文应为作者原创",
+    "task": "2025年7月6日17:00前将研讨会论文的 Word 版、PDF 版及登记表一并发出。",
+    "split": "train"
+  },
+  {
+    "url": "https://design.sjtu.edu.cn/index.php/Article/newsInfo/article_id/587.html",
+    "source": "上海交通大学",
+    "excerpt": "摘要 200 字以内",
+    "task": "为乡村产业发展研讨会撰写学术论文，把摘要压缩到200字以内并列出3到5个关键词。",
+    "split": "train"
+  },
+  {
+    "url": "https://charls.pku.edu.cn/info/1151/1852.htm",
+    "source": "北京大学",
+    "excerpt": "第二十五届中国经济学年会",
+    "task": "最迟2025年10月31日把未发表的研究论文全文投到经济学年会的 CHARLS 数据专场。",
+    "split": "test"
+  },
+  {
+    "url": "https://pole.whu.edu.cn/cn/gb_news.php?id=138084&modid=02004",
+    "source": "武汉大学",
+    "excerpt": "极地环境监测与公共治理教育部重点实验室",
+    "task": "2024年12月15日前将极地研究开放基金申请书的电子版发出，纸质版寄两份。",
+    "split": "test"
+  },
+  {
+    "url": "https://ggglxy.scu.edu.cn/info/1092/7708.htm",
+    "source": "四川大学",
+    "excerpt": "结项研究论文须在2025年12月10日前提交",
+    "task": "检查社会治理课题的结项论文正文是否达到1.2万字，2025年12月10日前交稿。",
+    "split": "test"
+  },
+  {
+    "url": "https://datasg.scu.edu.cn/info/1027/1162.htm",
+    "source": "四川大学",
+    "excerpt": "校外人员申请的开放课题采用双负责人制",
+    "task": "递交数据安全实验室的开放课题申请前，先联系一位实验室固定成员担任校内负责人。",
+    "split": "test"
+  },
+  {
+    "url": "https://polymer.scu.edu.cn/info/1050/1908.htm",
+    "source": "四川大学",
+    "excerpt": "2025年度开放课题申报指南",
+    "task": "请本单位审核高分子材料研究中心的开放课题申请，2025年6月10日前提交。",
+    "split": "test"
+  }
+]

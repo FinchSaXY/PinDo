@@ -1,0 +1,326 @@
+package com.deskcard.mobile;
+
+import android.app.Dialog;
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.TextView;
+import com.google.gson.JsonObject;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.lang.reflect.Field;
+import java.nio.file.Files;
+import java.util.function.BooleanSupplier;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.LooperMode;
+import org.robolectric.shadows.ShadowDialog;
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = {33,35}, manifest = Config.NONE, qualifiers = "w360dp-h740dp", shadows=StartupTest.AndroidRename.class)
+@LooperMode(LooperMode.Mode.PAUSED)
+public final class TextCaptureTest {
+    static final String TEXT = "明天上午10点在行政楼301室召开工作例会";
+    @Before public void reset() throws Exception {
+        Field session = MainActivity.class.getDeclaredField("sharedSession");
+        session.setAccessible(true);
+        session.set(null,null);
+    }
+
+    static void waitFor(BooleanSupplier condition) throws InterruptedException {
+        for (int i=0; i<200; ++i) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            if (condition.getAsBoolean()) return;
+            Thread.sleep(20);
+        }
+        fail("timed out");
+    }
+
+    static View find(View root, String text) {
+        if (text.equals(root.getContentDescription()) ||
+                (!text.equals("名称") && root instanceof TextView && text.contentEquals(((TextView) root).getText()))) return root;
+        if (root instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup) root;
+            for(int i=0; i<group.getChildCount(); ++i) {
+                View child=find(group.getChildAt(i),text);
+                if(child!=null)return child;
+            }
+        }
+        return null;
+    }
+
+    static View preview() throws InterruptedException {
+        waitFor(() -> ShadowDialog.getLatestDialog()!=null && ShadowDialog.getLatestDialog().isShowing());
+        return ShadowDialog.getLatestDialog().getWindow().getDecorView();
+    }
+
+    @Test public void invalidInput() {
+        assertNull(TextCapture.read(new Intent(Intent.ACTION_VIEW).setType("text/plain").putExtra(Intent.EXTRA_TEXT,TEXT)));
+        assertNull(TextCapture.read(new Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_TEXT,TEXT)));
+        assertNull(TextCapture.read(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,TEXT).putExtra(Intent.EXTRA_STREAM, Uri.parse("content://invalid/1"))));
+        assertNull(TextCapture.read(new Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain").putExtra(Intent.EXTRA_PROCESS_TEXT,"a".repeat(4097))));
+        assertNull(TextCapture.clip(ClipData.newRawUri("ref",Uri.parse("content://invalid/1"))));
+        assertEquals(TEXT,TextCapture.clip(ClipData.newPlainText("msg",TEXT)));
+        ClipData two = ClipData.newPlainText("msg",TEXT);
+        two.addItem(new ClipData.Item("second"));
+        assertNull(TextCapture.clip(two));
+    }
+
+    @Test public void alertTimeAndDeduplication() {
+        TaskData board = TaskData.empty();
+        JsonObject task=board.addTask(null,"工作例会","2029-05-08",0);
+        NoticeDraft.apply(task,"2029-05-08","10:00","A201","",true,15);
+        long at=java.time.LocalDateTime.parse("2029-05-08T09:45").atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+        ReminderReceiver.Plan before=new ReminderReceiver.Plan(board,java.util.Collections.emptyMap(),at-1);
+        assertEquals(at,before.next);
+        assertTrue(before.alerts.isEmpty());
+        ReminderReceiver.Plan alert=new ReminderReceiver.Plan(board,before.seen,at);
+        assertEquals(1,alert.alerts.size());
+        assertTrue(new ReminderReceiver.Plan(board,alert.seen,at+900000L).alerts.isEmpty());
+        board.setDone(task,true);
+        assertTrue(new ReminderReceiver.Plan(board,java.util.Collections.emptyMap(),at).alerts.isEmpty());
+    }
+
+    @Test public void processTextAndPersist() throws Exception {
+        Intent in = new Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain")
+            .putExtra(Intent.EXTRA_PROCESS_TEXT,TEXT).putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY,false);
+        try(ActivityController<MainActivity> activity=Robolectric.buildActivity(MainActivity.class,in)) {
+            MainActivity app=activity.get();
+            app.setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+            File data = new File(app.getFilesDir(),"task-data.zip");
+            TaskData existing = TaskData.empty();
+            existing.addTask(null,"保留旧任务",null,0);
+            try (FileOutputStream out=new FileOutputStream(data)){existing.writeStored(out,null);}
+            byte[] before=Files.readAllBytes(data.toPath());
+            activity.setup();
+            View sheet=preview();
+            assertArrayEquals(before, Files.readAllBytes(data.toPath()));
+            assertArrayEquals(before, Files.readAllBytes(new File(app.getFilesDir(),"before-0.5.0.zip").toPath()));
+            assertEquals(TEXT, ((EditText)find(sheet,"消息原文")).getText().toString());
+            assertEquals("10:00",((EditText)find(sheet,"时刻")).getText().toString());
+            assertEquals("工作例会", ((EditText)find(sheet,"名称")).getText().toString());
+            assertEquals("行政楼301室",((EditText)find(sheet,"地点")).getText().toString());
+            assertNotNull(find(sheet,"进行中"));
+            assertNotNull(find(sheet,"提前 15 分钟"));
+            View submit=find(sheet,"添加");
+            submit.performClick();
+            submit.performClick();
+            waitFor(app::isFinishing);
+            assertEquals(Activity.RESULT_CANCELED,Shadows.shadowOf(app).getResultCode());
+            assertNull(Shadows.shadowOf(app).getResultIntent());
+            try(FileInputStream input=new FileInputStream(data)) {
+                TaskData after=TaskData.readStored(input).data;
+                assertEquals(2, after.tasks.size());
+                JsonObject fresh=after.tasks.get(0).getAsJsonObject();
+                assertEquals(TEXT, fresh.get("SourceText").getAsString());
+                assertEquals("行政楼301室", fresh.get("Location").getAsString());
+                assertEquals(1, fresh.get("State").getAsInt());
+                assertEquals(15, fresh.get("ReminderLeadMinutes").getAsInt());
+                assertTrue(fresh.get("ReminderEnabled").getAsBoolean());
+                assertEquals(existing.tasks.get(0),after.tasks.get(1));
+                assertTrue(NoticeDraft.duplicate(after,TEXT));
+            }
+        }
+    }
+
+    @Test public void shareAndCancel() throws Exception {
+        Intent in = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,TEXT);
+        try(ActivityController<MainActivity> activity=Robolectric.buildActivity(MainActivity.class,in)) {
+            MainActivity app=activity.get();
+            app.setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+            activity.setup();
+            View sheet=preview();
+            assertEquals(TEXT, ((EditText)find(sheet,"消息原文")).getText().toString());
+            find(sheet,"取消").performClick();
+            waitFor(app::isFinishing);
+            assertFalse(new File(app.getFilesDir(),"task-data.zip").exists());
+        }
+    }
+
+    @Test public void pasteEntireAnnouncement() throws Exception {
+        String sentence="现定于明天13:00开展我校教师发展培训。";
+        String source="关于举办教师发展培训的通知\n各位老师：\n根据工作安排，"+sentence
+                +"\n一、日程\n12:45前签到\n13:00培训正式开始\n15:00结束\n二、地点安排\n大学生活动中心101厅\n三、其他\n有特殊情况不能参加的老师请提前请假。";
+        try(ActivityController<MainActivity> activity=Robolectric.buildActivity(MainActivity.class)) {
+            MainActivity app=activity.get();
+            app.setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+            activity.setup();
+            waitFor(app::available);
+            app.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("msg",source));
+            find(app.getWindow().getDecorView(),"粘贴添加").performClick();
+            View sheet=preview();
+            assertEquals("教师发展培训", ((EditText)find(sheet,"名称")).getText().toString());
+            assertEquals("13:00",((EditText)find(sheet,"时刻")).getText().toString());
+            assertEquals("大学生活动中心101厅",((EditText)find(sheet,"地点")).getText().toString());
+            assertNotNull(find(sheet,"提前 15 分钟"));
+            assertNotNull(find(sheet,"识别依据"));
+            assertEquals(source,((EditText)find(sheet,"消息原文")).getText().toString());
+            assertFalse(new File(app.getFilesDir(),"task-data.zip").exists());
+            find(sheet,"取消").performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+        }
+    }
+
+    @Test public void pasteUnheadedScheduleAndSaveOnce() throws Exception {
+        String name = "2026年网络安全专题培训“数据保护与实践”";
+        String location = "东校区图书馆北楼2层报告厅";
+        String source = "信息中心各位同事：根据学院年度计划，现定于2026年12月23日（周三）13:00开展我校"
+                + name.replace("专题","专\n题") + "。届时将邀请行业专家作专题辅导。"
+                + "一、时间安排1.12:45前，各组完成签到、入场2.13:00培训正式开始，主持人开场3.15:00左右，课程结束"
+                + "二、地点安排" + location + "三、学习纪律 请假人员不参加，请于12月22日16:00前向主管请假。"
+                + "四、材料要求 结束后两天内完成线上测验。" + "请按要求完成练习。".repeat(320);
+        try(ActivityController<MainActivity> activity=Robolectric.buildActivity(MainActivity.class)) {
+            MainActivity app=activity.get();
+            app.setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+            activity.setup();
+            waitFor(app::available);
+            app.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("msg",source));
+            find(app.getWindow().getDecorView(),"粘贴添加").performClick();
+            View sheet=preview();
+            assertEquals(name, ((EditText)find(sheet,"名称")).getText().toString());
+            assertEquals("13:00",((EditText)find(sheet,"时刻")).getText().toString());
+            assertEquals(location,((EditText)find(sheet,"地点")).getText().toString());
+            assertEquals(source,((EditText)find(sheet,"消息原文")).getText().toString());
+            assertNotNull(find(sheet,"提前 15 分钟"));
+            File store = new File(app.getFilesDir(),"task-data.zip");
+            assertFalse(store.exists());
+            find(sheet,"添加").performClick();
+            waitFor(() -> app.available() && store.isFile());
+            try (FileInputStream input=new FileInputStream(store)) {
+                TaskData after=TaskData.readStored(input).data;
+                assertEquals(1, after.tasks.size());
+                JsonObject actual=after.tasks.get(0).getAsJsonObject();
+                assertEquals(source,actual.get("SourceText").getAsString());
+                assertEquals(name,actual.get("Title").getAsString());
+                assertEquals(location,actual.get("Location").getAsString());
+                assertEquals("2026-12-23",TaskData.dueDate(actual));
+                assertEquals("13:00",actual.get("DueTime").getAsString());
+                assertEquals(15,NoticeDraft.lead(actual));
+                assertTrue(NoticeDraft.enabled(actual));
+                assertEquals(1,actual.get("State").getAsInt());
+            }
+        }
+    }
+
+    @Test public void pasteOnlyOnRequest() throws Exception {
+        try(ActivityController<MainActivity> activity=Robolectric.buildActivity(MainActivity.class)) {
+            MainActivity app=activity.get();
+            app.setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+            activity.setup();
+            waitFor(app::available);
+            app.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("msg",TEXT));
+            View paste=find(app.getWindow().getDecorView(),"粘贴添加");
+            assertFalse(new File(app.getFilesDir(),"task-data.zip").exists());
+            paste.performClick();
+            View sheet=preview();
+            assertEquals(TEXT, ((EditText)find(sheet,"消息原文")).getText().toString());
+            find(sheet,"取消").performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertFalse(app.isFinishing());
+        }
+    }
+
+    static android.view.DragEvent drag(int action, ClipData data) {
+        android.view.DragEvent event = org.robolectric.shadow.api.Shadow.newInstanceOf(android.view.DragEvent.class);
+        org.robolectric.util.ReflectionHelpers.setField(event, "mAction",action);
+        org.robolectric.util.ReflectionHelpers.setField(event, "mClipDescription",data.getDescription());
+        org.robolectric.util.ReflectionHelpers.setField(event, "mClipData",data);
+        return event;
+    }
+
+    @Test public void htmlLabelRequiresInlineSafeText() {
+        String[] type = {"text/html"};
+        ClipData rich = new ClipData("rich",type,new ClipData.Item(TEXT,"<p>do not read markup</p>"));
+        assertTrue(TextCapture.accepts(rich.getDescription()));
+        assertEquals(TEXT,TextCapture.clip(rich));
+        assertEquals(TEXT,TextCapture.clip(new ClipData("text",new String[]{"TEXT/PLAIN; charset=UTF-8"},
+                new ClipData.Item(TEXT))));
+        assertNull(TextCapture.clip(new ClipData("rich",type,new ClipData.Item(TEXT,null,null,
+                Uri.parse("content://invalid/1")))));
+        assertNull(TextCapture.clip(new ClipData("rich",type,new ClipData.Item(TEXT,null,new Intent(),null))));
+        assertNull(TextCapture.clip(new ClipData("rich",type,new ClipData.Item(" ","<p>not plain</p>"))));
+        assertNull(TextCapture.clip(new ClipData("rich",type,new ClipData.Item("x".repeat(4097)))));
+        assertNull(TextCapture.clip(new ClipData("rich",new String[]{"text/uri-list"},new ClipData.Item(TEXT))));
+        assertNull(TextCapture.read(new Intent(Intent.ACTION_SEND).setType("text/html").putExtra(Intent.EXTRA_TEXT,TEXT)));
+    }
+
+    @Test @Config(qualifiers = "w320dp-h270dp")
+    public void dropAfterBoardFinishesLoading() throws Exception {
+        try(ActivityController<MainActivity> activity=Robolectric.buildActivity(MainActivity.class)) {
+            MainActivity app=activity.get();
+            app.setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+            activity.setup();
+            waitFor(app::available);
+            TaskBoard board=org.robolectric.util.ReflectionHelpers.getField(app,"board");
+            ClipData text=ClipData.newPlainText("msg",TEXT);
+            board.update(null,false,false,"",false,"正在读取本机任务…",false);
+            assertTrue("accept drag metadata before loading finishes",
+                board.dispatchDragEvent(drag(android.view.DragEvent.ACTION_DRAG_STARTED,text)));
+            board.update(TaskData.empty(),true,false,"",false,null,false);
+            assertTrue(board.dispatchDragEvent(drag(android.view.DragEvent.ACTION_DROP,text)));
+            board.dispatchDragEvent(drag(android.view.DragEvent.ACTION_DRAG_ENDED,text));
+            View sheet=preview();
+            assertEquals(TEXT,((EditText)find(sheet,"消息原文")).getText().toString());
+            find(sheet,"取消").performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertFalse(app.isFinishing());
+        }
+    }
+
+    @Test @Config(qualifiers = "w320dp-h270dp")
+    public void dropRichTextOnCompactBoard() throws Exception {
+        try(ActivityController<MainActivity> activity=Robolectric.buildActivity(MainActivity.class)) {
+            MainActivity app=activity.get();
+            app.setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+            activity.setup();
+            waitFor(app::available);
+            TaskBoard board=org.robolectric.util.ReflectionHelpers.getField(app,"board");
+            ClipData text=new ClipData("rich",new String[]{"text/html"},new ClipData.Item(TEXT,"<p>ignored</p>"));
+            assertTrue(board.dispatchDragEvent(drag(android.view.DragEvent.ACTION_DRAG_STARTED,text)));
+            board.dispatchDragEvent(drag(android.view.DragEvent.ACTION_DRAG_ENTERED,text));
+            board.dispatchDragEvent(drag(android.view.DragEvent.ACTION_DRAG_LOCATION,text));
+            assertNotNull(find(board,"松开识别"));
+            assertTrue(board.dispatchDragEvent(drag(android.view.DragEvent.ACTION_DROP,text)));
+            board.dispatchDragEvent(drag(android.view.DragEvent.ACTION_DRAG_ENDED,text));
+            assertNotNull(find(board,"粘贴添加"));
+            View sheet=preview();
+            assertEquals(TEXT, ((EditText)find(sheet,"消息原文")).getText().toString());
+            find(sheet,"取消").performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertFalse(app.isFinishing());
+        }
+    }
+
+    @Test public void receiveDrop() throws Exception {
+        try(ActivityController<MainActivity> activity=Robolectric.buildActivity(MainActivity.class)) {
+            MainActivity app=activity.get();
+            app.setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+            activity.setup();
+            waitFor(app::available);
+            TaskBoard board=org.robolectric.util.ReflectionHelpers.getField(app,"board");
+            ClipData text=ClipData.newPlainText("msg",TEXT);
+            assertTrue(board.dispatchDragEvent(drag(android.view.DragEvent.ACTION_DRAG_STARTED,text)));
+            assertTrue(board.dispatchDragEvent(drag(android.view.DragEvent.ACTION_DROP,text)));
+            board.dispatchDragEvent(drag(android.view.DragEvent.ACTION_DRAG_ENDED,text));
+            View sheet=preview();
+            assertEquals(TEXT, ((EditText)find(sheet,"消息原文")).getText().toString());
+            find(sheet,"取消").performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertFalse(app.isFinishing());
+        }
+    }
+}

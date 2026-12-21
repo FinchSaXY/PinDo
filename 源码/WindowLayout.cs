@@ -32,6 +32,9 @@ namespace DeskCard
         [DataMember(EmitDefaultValue = false)]
         internal int? BackgroundTransparency { get; private set; }
 
+        [DataMember(EmitDefaultValue = false)]
+        internal bool DisableRightClick { get; set; }
+
         internal WindowLayout(double left, double top, double width, double height)
             : this(left, top, width, height, null, null)
         {
@@ -79,7 +82,7 @@ namespace DeskCard
             return other != null && Left == other.Left && Top == other.Top && Width == other.Width &&
                 Height == other.Height && RestoreTop == other.RestoreTop && RestoreHeight == other.RestoreHeight &&
                 String.Equals(BoardTitle, other.BoardTitle, StringComparison.Ordinal) &&
-                BackgroundTransparency == other.BackgroundTransparency;
+                BackgroundTransparency == other.BackgroundTransparency && DisableRightClick == other.DisableRightClick;
         }
 
         private static bool IsFinite(double value)

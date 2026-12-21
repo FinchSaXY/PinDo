@@ -1,0 +1,354 @@
+package com.deskcard.mobile;
+
+import java.time.DateTimeException;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.MatchResult;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Offline preview of one plain-text task. The caller owns persistence and confirmation. */
+final class NoticeParser {
+    private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT);
+    private static final String NUMBER = "(?:[0-9]{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[零〇]?[零〇一二两三四五六七八九])";
+    static final Pattern DATE = Pattern.compile(
+            "(?<![0-9.第])(?<![0-9]:)(?:([0-9]{4})[-/年])?([0-9]{1,2})[月/-]([0-9]{1,2})(?![0-9]| *页)[日号]?" +
+            "|(?<![0-9])(?:([下上本这])个?月 *)?([0-9]{1,2})(?:日|号(?!楼|线|门|房|窗口|车厢|教室|会议室|实验室|厅|桌|站|馆|机|店|座|柜|车))" +
+            "|(下下|上上|上|下|本|这)?(?:周|星期|礼拜)([一二三四五六日天])" +
+            "|(?<![0-9])(" + NUMBER + ")天后|大后天|后天|明天|今天|[今明](?=[早晚])");
+    private static final Pattern WEEK_NOTE = Pattern.compile("^ *\\( *[本这]?(?:周|星期)([一二三四五六日天]) *\\)");
+    private static final Pattern ADDRESS = Pattern.compile("(?:[路街巷弄园区村道] *[0-9]+(?:-[0-9]+)?号|[0-9]+(?:-[0-9]+)?号(?:[0-9]+)?[楼座室])");
+    private static final Pattern HEADING = Pattern.compile(
+            "^(?:各位(?:老师|同事|同学|同志|党员) *[,!: ]+)?(?:关于(?:举办|开展|召开|举行|组织) *" +
+            "([^,。;:!?]{4,120}?)的通知|(?:(?:会议|讲座|培训|活动|报告)?(?:主题|名称|题目|标题) *: *)?" +
+            "([^,。;:!?]{4,120}?))(?= *[,;。]* *(?:活动|会议|培训|讲座|报告|上课|授课)?(?:时间|日期|地点) *:)");
+    static final Pattern TIME = Pattern.compile(
+            "(?:(凌晨|早上?|上午|中午|下午|傍晚|晚上?)|(?<![0-9])) *(?:大概|大约|约莫)? *(" + NUMBER +
+            ")(?::([0-9]{2})(?![0-9])时?|[点时](?!间|候|时间|意见|建议|要求|问题|注意|说明|内容|钟后)" +
+            "(?:(半|一刻|三刻)|(" + NUMBER + ")分|([0-9]{1,2}|[一二三四五]?十[一二三四五六七八九]?|[零〇][一二三四五六七八九])|钟)?)(?:左右|前后)?");
+    static final Pattern PERIOD = Pattern.compile("早上|上午|中午|下午(?!茶)|傍晚|晚上|(?<=[今明])[早晚]");
+    private static final Pattern UNCERTAIN = Pattern.compile("待定|下班|月底|周末|稍后|[0-9] *:");
+    private static final Pattern ESTIMATE = Pattern.compile("大概|大约|约莫|左右|前后");
+    private static final Pattern RELATIVE = Pattern.compile("(?<![0-9])(半|" + NUMBER + ")(?:个)?(小时|分钟)后");
+    private static final Pattern CANCEL = Pattern.compile("取消|推迟|改期|延期|暂缓|延后|\\?|是否|能否|不再|无需|不能|不要|不必|不参加|不出席|勿参加");
+    private static final Pattern ACTION = Pattern.compile("筹备|准备|整理|联系|确认|撰写|起草|提交|报送|报名|发送|携带");
+    private static final Pattern EVENT = Pattern.compile("会议(?!室)|开会|大会|例会|周会|晨会|早会|班会|组会|年会|支委会|座谈|研讨|报告会|交流会|分享会|宣讲会|动员会|答辩|说明会|启动会|评审会|协调会|讨论会|见面会|推进会|碰头会|汇报会|工作会|进度会|培训|讲座|党课|公开课|研修班|工作坊|论坛");
+    private static final Pattern EVENT_CONTEXT = Pattern.compile("(?:会议|讲座|培训)(?:主题|名称|题目|时间|地点)|召开[^，。；,;]{1,50}会");
+    private static final Pattern OTHER = Pattern.compile("取消|延期|改期|截止|之前|会前|会后|报名|提交|上交|交付|填报|报送|上传|发送|转发|打印|整理|预约|预订|准备|撰写|起草|制作|材料|资料|纪要|记录表|发言稿|申请表|回执|请假|总结报告");
+    private static final Pattern MEETING = Pattern.compile("(?:召开|举行|举办|参加|出席|进行|开个|开一次) *([^,;。.!?:、()]{1,48}?会) *(?=$|[,;。.!(])");
+
+    static final class Result {
+        final String source, title, date, time, location, warning, evidence;
+        final boolean reminderEnabled;
+        final int leadMinutes;
+
+        private Result(String source, String title, LocalDate date, LocalTime time, String location, String warning) {
+            this.source = source;
+            this.evidence = "";
+            String candidate = title.isEmpty() ? NoticeFieldModel.normalize(source) : title;
+            if (candidate.length() > 120) {
+                candidate = candidate.substring(0, Character.isHighSurrogate(candidate.charAt(118)) ? 118 : 119) + "…";
+                warning += " 标题已缩短，请核对原文。";
+            }
+            this.title = candidate;
+            this.date = date == null ? "" : date.toString();
+            this.time = time == null || date == null ? "" : time.format(CLOCK);
+            this.location = location;
+            this.warning = warning.trim();
+            reminderEnabled = !this.time.isEmpty() && !CANCEL.matcher(source).find();
+            leadMinutes = !reminderEnabled || OTHER.matcher(candidate).find() ? 0 :
+                    EVENT_CONTEXT.matcher(source).find() ? 15 : defaultLead(candidate);
+        }
+
+        // Keep the complete, unmodified message for review and duplicate detection.
+        // Only the selected instruction determines whether this reminder is actionable.
+        Result(String source, Result selected, String name, String venue, String note, boolean event, boolean conflict) {
+            this.source = source;
+            this.title = name;
+            this.date = conflict ? "" : selected.date;
+            this.time = conflict ? "" : selected.time;
+            this.location = venue;
+            this.evidence = selected.source;
+            this.warning = (note + " " + selected.warning).trim();
+            this.reminderEnabled = !conflict && selected.reminderEnabled;
+            this.leadMinutes = reminderEnabled && (event || defaultLead(name) == 15) ? 15 : 0;
+        }
+    }
+
+    static int defaultLead(String title) {
+        return title != null && EVENT.matcher(title).find() && !OTHER.matcher(title).find()
+                && !CANCEL.matcher(title).find() ? 15 : 0;
+    }
+
+    private static int number(String s) {
+        if (s == null || s.isEmpty()) return 0;
+        if (s.charAt(0) >= '0' && s.charAt(0) <= '9') return Integer.parseInt(s);
+        int ten = s.indexOf('十');
+        if (ten >= 0) return (ten == 0 ? 1 : number(s.substring(0, ten))) * 10 + number(s.substring(ten+1));
+        s = s.replace('两','二').replace('〇','零');
+        int n = 0;
+        for (int j = 0; j < s.length(); j++) n = n * 10 + "零一二三四五六七八九".indexOf(s.charAt(j));
+        return n;
+    }
+
+    private static int weekday(String name) {
+        return 1 + "一二三四五六日".indexOf(name.replace("天", "日"));
+    }
+
+    private static LocalDate day(MatchResult d, LocalDate today) {
+        try {
+            if (d.group(2) != null) {
+                int year = d.group(1) == null ? today.getYear() : number(d.group(1));
+                if (year <= 0) return null;
+                return LocalDate.of(year, number(d.group(2)), number(d.group(3)));
+            }
+            if (d.group(5) != null) {
+                int shift = "下".equals(d.group(4)) ? 1 : "上".equals(d.group(4)) ? -1 : 0;
+                return today.plusMonths(shift).withDayOfMonth(number(d.group(5)));
+            }
+            if (d.group(7) != null) {
+                String week = d.group(6);
+                int offset = weekday(d.group(7)) - today.getDayOfWeek().getValue();
+                int shift = "下下".equals(week) ? 2 : "上上".equals(week) ? -2 : "上".equals(week) ? -1 :
+                        "下".equals(week) || week == null && offset < 0 ? 1 : 0;
+                return today.plusDays(offset + 7*shift);
+            }
+            if (d.group(8) != null) return today.plusDays(number(d.group(8)));
+            return today.plusDays(d.group().startsWith("明") ? 1 : d.group().equals("后天") ? 2 : d.group().equals("大后天") ? 3 : 0);
+        } catch (DateTimeException e) { return null; }
+    }
+
+    static LocalTime time(MatchResult t) {
+        String period = t.group(1) == null ? "" : t.group(1);
+        int hour = number(t.group(2));
+        int minute = t.group(4) == null ? number(t.group(3)) + number(t.group(5)) + number(t.group(6)) :
+                t.group(4).equals("半") ? 30 : t.group(4).equals("一刻") ? 15 : 45;
+        boolean night = period.startsWith("晚");
+        boolean morning = period.equals("凌晨") || period.startsWith("早") || period.equals("上午");
+        if (hour > 23 || minute > 59 || night && hour == 12 || morning && hour > 12) return null;
+        if ((period.equals("下午") || period.equals("傍晚") || night) && hour > 0 && hour < 12 ||
+                period.equals("中午") && hour > 0 && hour < 6) hour += 12;
+        if (period.equals("凌晨") && hour == 12) hour = 0;
+        return LocalTime.of(hour, minute);
+    }
+
+    private static int approximateHour(String period) {
+        switch (period) {
+            case "早": case "早上": return 8;
+            case "上午": return 9;
+            case "中午": return 12;
+            case "下午": return 13;
+            case "傍晚": return 18;
+            default: return 19;
+        }
+    }
+
+    private static List<MatchResult> matches(Pattern pattern, String s) {
+        List<MatchResult> result = new ArrayList<>(3);
+        Matcher m = pattern.matcher(s);
+        while (result.size() < 3 && m.find()) result.add(m.toMatchResult());
+        return result;
+    }
+
+    static String normalizeDates(String text, LocalDate today) {
+        String compact = text.replaceAll("(?<=\\d) +(?=[年月日点时分:])|(?<=[年月日点时:]) +(?=\\d)", "")
+                // Only a full calendar date may contain dots. 12.25 alone may be a price.
+                .replaceAll("(?<!\\d)(\\d{4}) *([./-]) *(\\d{1,2}) *\\2 *(\\d{1,2})(?!\\d)", "$1/$3/$4");
+        Matcher d = DATE.matcher(compact);
+        StringBuffer output = new StringBuffer();
+        int cursor = 0;
+        while (d.find()) {
+            if (d.start() < cursor || d.group(2) == null) continue;
+            LocalDate date = day(d, today);
+            Matcher note = WEEK_NOTE.matcher(compact).region(d.end(), compact.length());
+            if (date != null && note.find() && weekday(note.group(1)) == date.getDayOfWeek().getValue()) {
+                output.append(compact, cursor, d.end());
+                cursor = note.end();
+            }
+        }
+        return output.append(compact, cursor, compact.length()).toString();
+    }
+
+    private static String cleanTitle(String text) {
+        String title = text.trim()
+                .replaceFirst("^(?:您好|你好|麻烦[您你]?|请(?!假|示|款|求)[您你]?|您|帮忙|帮我|记得|提醒我|务必|尽快|[ ,:])++", "")
+                .replaceFirst("^(?:在|于)? *(?:之前|以前|前(?!台|往|期|端|沿))[ ,:]*", "")
+                .replaceFirst("^的(?=.+)", "").replaceFirst("[!,;。 .]+$", "")
+                .replaceFirst("[,; ]*(谢谢您?|辛苦了)$", "").trim();
+        Matcher named = MEETING.matcher(title);
+        if (!ACTION.matcher(title).find() && !CANCEL.matcher(title).find() && named.find()) {
+            String name = named.group(1);
+            if (!named.find()) return name.trim();
+        }
+        return title;
+    }
+
+    private static String without(String s, MatchResult m) {
+        return m == null ? s : s.substring(0,m.start()) + s.substring(m.end());
+    }
+
+    // Retain the full instruction if the model would drop another action, a
+    // cancellation or a deadline. The editable source always remains untouched.
+    private static String chooseTitle(NoticeFieldModel.Result fields, String s, String location, boolean clear) {
+        String title = fields.single(0, !location.isEmpty() || fields.single(2,1).length() > 0 ? 0.35 : 0.55);
+        if (clear && title.isEmpty() && fields.values[0].trim().length() >= 4) title = fields.single(0,0.05);
+        if (title.isEmpty()) {
+            Matcher header = HEADING.matcher(s);
+            if (header.find()) title = (header.group(1) != null ? header.group(1) : header.group(2)).trim();
+        }
+        if (title.length() < 2 || title.length() > 120 || s.length() < 14 && location.isEmpty() ||
+                CANCEL.matcher(s).find() || DATE.matcher(title).find() || TIME.matcher(title).find() ||
+                title.matches("^[,;:、。.!? ].*|.*[,;:、。!? ]$")) return "";
+        int pos = s.indexOf(title);
+        if (pos < 0 || ACTION.matcher(s.substring(0,pos) + s.substring(pos + title.length())).find()) return "";
+        int end=pos+title.length();
+        if (end<s.length() && s.charAt(end)=='”' && title.lastIndexOf('“')>title.lastIndexOf('”')) title += "”";
+        return title;
+    }
+
+    private static String chooseLocation(NoticeFieldModel.Result fields, String s, boolean structured) {
+        if (CANCEL.matcher(s).find()) return "";
+        String place = fields.single(3, structured ? 0.5 : 1.0);
+        if (structured && place.isEmpty() && fields.values[3].trim().length() >= 3) place = fields.single(3,0.05);
+        if (place.length() < 2 || place.length() > 256 || TIME.matcher(place).find() ||
+                place.matches(".*(?:[,;。!?]|https?://|密码|会议号).*") || fields.values[0].contains(place)) return "";
+        if (DATE.matcher(maskAddress(place,place)).find()) return "";
+        return place;
+    }
+
+    // Replace only street numbers inside a single detected venue. Keep offsets
+    // stable so that stripping a date cannot damage the original venue or title.
+    private static String maskAddress(String text, String place) {
+        if (place.isEmpty() || place.matches(".*(?:[0-9][年月日时点:]|上午|下午|中午|晚上).*")) return text;
+        int at = text.indexOf(place);
+        if (at < 0 || text.lastIndexOf(place) != at) return text;
+        Matcher address = ADDRESS.matcher(place);
+        StringBuilder masked = new StringBuilder(text);
+        while (address.find()) {
+            for (int i = address.start(); i < address.end(); i++)
+                if (Character.isDigit(place.charAt(i))) masked.setCharAt(at+i,'#');
+        }
+        return masked.toString();
+    }
+
+    private static Result deadline(String source, String text, LocalDate today) {
+        Result result = null;
+        for (String clause : text.split("[,;。!?]| (?=[\\u4e00-\\u9fff]{1,16}截[止至])")) {
+            List<MatchResult> days = matches(DATE,clause);
+            if (days.isEmpty()) continue;
+            if (days.size() > 1) return null;
+            MatchResult d = days.get(0);
+            String before = clause.substring(0,d.start()).trim();
+            String after = clause.substring(d.end()).trim();
+            List<MatchResult> clocks = matches(TIME,after);
+            if (clocks.size() > 1 || !clocks.isEmpty() && clocks.get(0).start() > 0) return null;
+            if (!clocks.isEmpty()) after = after.substring(clocks.get(0).end()).trim();
+            String action = after.replaceFirst("^(?:截止|(?:之前|以前|前)(?!台|往|期|端|沿|后|夕|[一二两三四五六七八九十0-9]))", "");
+            if (action.equals(after) && !before.matches(".*(?:截[止至](?:日期|时间)?|最迟) *(?:为|于|到|至|在)? *:?")) continue;
+            LocalDate date = day(d,today);
+            LocalTime time = clocks.isEmpty() ? null : time(clocks.get(0));
+            if (result != null || date == null || date.isBefore(today) || !clocks.isEmpty() && time == null ||
+                    TIME.matcher(before).find()) return null;
+            String title = !action.trim().isEmpty() && before.matches("(?:请|务必|最迟|在|于| )*") ? action : text;
+            result = new Result(source, cleanTitle(title), date, time, "", "有多个时间，已选明确的截止时间，请核对。");
+        }
+        return result;
+    }
+
+    static Result parse(String source) { return parseAt(source, LocalDateTime.now()); }
+    static Result parse(String source, LocalDate today) { return parseAt(source, today.atStartOfDay()); }
+
+    static Result parseAt(String source, LocalDateTime now) {
+        if (source == null || source.length() > 4096 || source.indexOf('\0') >= 0)
+            throw new IllegalArgumentException("请选择不超过 4096 个字符的纯文字。");
+        String normalized = NoticeFieldModel.normalize(source);
+        if (normalized.isEmpty() || normalized.length() > 4096)
+            throw new IllegalArgumentException("请选择不超过 4096 个字符的纯文字。");
+        Result focus = NoticeFocus.extract(source, now);
+        return focus != null ? focus : parseSingle(source, now);
+    }
+
+    static Result parseSingle(String source, LocalDateTime now) {
+        LocalDate today = now.toLocalDate();
+        String normalized = NoticeFieldModel.normalize(source);
+        String s = normalizeDates(normalized,today);
+        NoticeFieldModel.Result fields = NoticeFieldModel.predict(source);
+        boolean structured = !fields.single(1,1).isEmpty() && !fields.single(2,1).isEmpty();
+        String location = chooseLocation(fields,s,structured);
+        List<MatchResult> days = matches(DATE,maskAddress(s,location)), clocks = matches(TIME,s), relative = matches(RELATIVE,s);
+        if (!relative.isEmpty()) {
+            if (relative.size() > 1 || !days.isEmpty() || !clocks.isEmpty())
+                return new Result(source,s,null,null,"","有多个时间，请核对日期和时刻。");
+            MatchResult r = relative.get(0);
+            int unit = r.group(2).equals("小时") ? 3600 : 60;
+            LocalDateTime due = now.plusSeconds(r.group(1).equals("半") ? unit/2 : number(r.group(1))*unit);
+            return new Result(source, cleanTitle(without(s,r)), due.toLocalDate(), due.toLocalTime(), "", "");
+        }
+        if (days.size() > 1) {
+            Result explicit = deadline(source,s,today);
+            if (explicit != null) return explicit;
+        }
+        MatchResult d = days.isEmpty() ? null : days.get(0);
+        MatchResult t = clocks.isEmpty() ? null : clocks.get(0);
+        LocalDate date = d == null ? null : day(d,today);
+        LocalTime clock = t == null ? null : time(t);
+        boolean interval = false;
+        if (clocks.size() == 2 && clock != null && date != null) {
+            MatchResult end = clocks.get(1);
+            LocalTime finish = time(end);
+            if (finish != null && finish.getHour() > 0 && finish.getHour() < 12 &&
+                    end.group(1) == null && t.group(1) != null && clock.getHour() >= 12)
+                finish = finish.plusHours(12);
+            interval = finish != null && finish.isAfter(clock) && fields.single(2,1).equals(t.group().trim()) &&
+                    s.substring(t.end(),end.start()).matches(" *[-~—–至] *") && !s.contains("截止");
+        }
+        boolean clear = structured && date != null && clock != null && days.size() == 1 && (clocks.size() == 1 || interval);
+        if (!clear && fields.margins[3] < 0.5) location = "";
+        String title = chooseTitle(fields,s,location,clear);
+        boolean conflict = d != null && t != null && t.start() < d.end() && t.end() > d.start();
+        if (days.size() > 1 || clocks.size() > 1 && !interval || conflict) {
+            boolean one = fields.spans[1] <= 1 && fields.spans[2] <= 1 && s.matches(".*\\([本这]?(?:星期|周)[一二三四五六日天]\\).*");
+            return new Result(source, one && !title.isEmpty() ? title : s, null, null, one ? location : "",
+                    "日期、星期或时刻有冲突，请核对。");
+        }
+        String warning = "";
+        List<MatchResult> periods = matches(PERIOD,s);
+        MatchResult period = periods.isEmpty() ? null : periods.get(0);
+        if (d != null && date == null) warning = "日期无效，请核对。";
+        else if (period != null && (periods.size() > 1 || t != null && (period.start() < t.start() || period.end() > t.end()))) {
+            warning = "时段和时刻有冲突，请核对。";
+            clock = null;
+        } else if (t != null) {
+            if (clock == null) warning = "时刻无效，请核对。";
+            else if (d == null) warning = "请补充日期并核对时刻。";
+            else if (ESTIMATE.matcher(t.group()).find()) warning = "时刻为估算值，请核对。";
+            else if (t.group(1) == null && clock.getHour() > 0 && clock.getHour() < 12 && !t.group().contains(":"))
+                warning = "请核对是上午还是下午。";
+        } else if (UNCERTAIN.matcher(s).find() || period != null && d == null) {
+            warning = "时刻不明确，请核对。";
+        } else if (period != null) {
+            clock = LocalTime.of(approximateHour(period.group()), 0);
+            warning = "时刻按 " + clock.format(CLOCK) + " 估算，请核对。";
+            t = period;
+        }
+        if (date != null && (clock == null ? date.isBefore(today) : date.atTime(clock).isBefore(now)))
+            warning = "该时间已过，请核对。";
+        if (title.isEmpty()) {
+            String candidate = s;
+            if (date != null) {
+                if (interval) candidate = candidate.substring(0,t.end()) + candidate.substring(clocks.get(1).end());
+                if (clock != null && t.start() > d.start()) candidate = without(candidate,t);
+                candidate = without(candidate,d);
+                if (clock != null && t.start() < d.start()) candidate = without(candidate,t);
+            }
+            title = cleanTitle(candidate);
+            if (title.isEmpty()) warning = "未识别到任务内容，请填写名称。";
+        }
+        return new Result(source,title,date,clock,location,warning);
+    }
+}

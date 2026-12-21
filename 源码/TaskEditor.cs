@@ -80,8 +80,10 @@ namespace DeskCard
 
         public TaskEditor(Window owner, TaskItem item, bool isStep, DateTime? defaultDueDate, Priority defaultPriority,
             TaskCategory defaultCategory, CategoryColorProfile categoryColors, StatusProfile statuses, string defaultCategoryId,
-            Func<Window, Tuple<CategoryColorProfile, string>> addCategory)
+            Func<Window, Tuple<CategoryColorProfile, string>> addCategory, TaskItem draft = null, string warning = null,
+            bool suggestedCategory = false)
         {
+            TaskItem preview = item ?? draft;
             original = item;
             subtasks = item == null ? new List<TaskItem>() : new List<TaskItem>(item.Steps);
             completionImages = item == null || item.CompletionImages == null
@@ -130,6 +132,7 @@ namespace DeskCard
             };
 
             Title = (item == null ? "添加" : "编辑") + (isStep ? "子任务" : "任务");
+            if (draft != null) Title = "从文字添加任务";
             var heading = new TextBlock
             {
                 Text = Title,
@@ -158,7 +161,7 @@ namespace DeskCard
 
             titleInput = new TextBox
             {
-                Text = item == null ? String.Empty : item.Title,
+                Text = preview == null ? String.Empty : preview.Title,
                 MaxLength = 120,
                 FontSize = 16,
                 MinHeight = 38,
@@ -296,7 +299,8 @@ namespace DeskCard
             if (!isStep)
             {
                 categorySelector = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
-                panel.Children.Add(CreateField("分类", CreateCategoryField()));
+                panel.Children.Add(CreateField(draft == null ? "分类" : suggestedCategory
+                    ? "分类（本机模型建议，可修改）" : "分类（沿用看板选项，可修改）", CreateCategoryField()));
                 RebuildCategorySelector(this.categoryColors.Resolve(item == null ? defaultCategory : item.Category,
                     item == null ? defaultCategoryId : item.CategoryId));
             }
@@ -312,7 +316,7 @@ namespace DeskCard
                 priorityOptions[index].Template = CreateChoiceTemplate(fill, ink);
             }
             statusChoices = this.statuses.Options();
-            WorkflowStatus initialStatus = this.statuses.Resolve(item == null ? WorkState.Todo : item.State,
+            WorkflowStatus initialStatus = this.statuses.Resolve(item == null ? InitialState : item.State,
                 item == null ? null : item.StatusId);
             int initialStatusIndex = statusChoices.FindIndex(status => status.Id == initialStatus.Id);
             if (initialStatusIndex < 0)
@@ -359,6 +363,7 @@ namespace DeskCard
 
             dueDateInput = new DueDateInput(item == null ? defaultDueDate : item.DueDate);
             panel.Children.Add(CreateField("到期日", dueDateInput));
+            AddCaptureFields(panel, preview, warning, draft != null);
             const string completionNoteHint = "Ctrl+V 粘贴截图，Ctrl+Enter 换行，Enter 确认";
             completionNoteInput = new TextBox
             {
@@ -554,6 +559,8 @@ namespace DeskCard
                 }
             }
         }
+
+        private WorkState InitialState { get { return isStep ? WorkState.Todo : WorkState.Doing; } }
 
         private WorkflowStatus SelectedStatus
         {
@@ -795,6 +802,9 @@ namespace DeskCard
             if (!dueDateInput.TryGetDate(out dueDate))
                 return;
 
+            string clock;
+            if (!TryReadClock(dueDate, out clock)) return;
+
             bool hasSubtasks = subtasks.Count > 0;
             CategoryDefinition category = SelectedCategory;
             WorkflowStatus status = SelectedStatus;
@@ -807,9 +817,15 @@ namespace DeskCard
                 CategoryId = category.IsCustom ? category.Id : null,
                 NameColor = cardColorOverride,
                 Priority = (Priority)SelectedIndex(priorityOptions),
-                State = hasSubtasks ? (original == null ? WorkState.Todo : original.State) : status.Kind,
+                State = hasSubtasks ? (original == null ? InitialState : original.State) : status.Kind,
                 StatusId = hasSubtasks ? (original == null ? null : original.StatusId) : status.IsCustom ? status.Id : null,
                 DueDate = dueDate,
+                DueTime = clock,
+                ReminderEnabled = clock != null && reminderInput.IsChecked == true,
+                ReminderLeadMinutes = clock == null ? 0 : SelectedLead,
+                SourceText = FieldText(sourceInput),
+                ContactName = FieldText(contactInput),
+                Location = FieldText(locationInput),
                 CreatedDate = (original == null ? null : original.CreatedDate) ?? today,
                 ManualOrder = original == null ? null : original.ManualOrder,
                 CompletedDate = original == null ? null : original.CompletedDate,

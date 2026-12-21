@@ -16,6 +16,7 @@ namespace DeskCard
             private readonly TextBlock error;
             private readonly CheckBox today;
             private bool settingDate;
+            public event Action Cleared;
 
             public DueDateInput(DateTime? initialDate)
             {
@@ -202,10 +203,11 @@ namespace DeskCard
                 shortcuts.Children.Add(button);
             }
 
-            private void SetDate(DateTime? date)
+            internal void SetDate(DateTime? date)
             {
                 DateTime value = date.GetValueOrDefault();
                 SetParts(date.HasValue ? value.ToString("yyyyMMdd", CultureInfo.InvariantCulture) : "");
+                if (!date.HasValue && Cleared != null) Cleared();
             }
 
             private void SetParts(string digits)

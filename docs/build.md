@@ -7,11 +7,13 @@
 在 Windows 10 或 11 上使用带 WPF 的 .NET Framework 4.8 环境。构建脚本使用系统的 64 位 .NET Framework C# 编译器和仓库内的多尺寸图标。
 
 ```powershell
-.\测试\编译电脑版.ps1 -Output (Join-Path $PWD 'PinDo.exe')
-.\PinDo.exe
+.\测试\编译电脑版.ps1 -Output (Join-Path $PWD 'PinDo-Preview.exe')
+.\PinDo-Preview.exe
 ```
 
-首次启动为一份空清单。程序会在旁边创建「桌面任务卡片数据」目录。已用过早期版本的机器可能会迁移已有数据。测试空白环境时，可运行 ` .\PinDo.exe --data "指定测试目录\tasks.json" `，应使用全新的可写目录，勿指向自己的任务库。
+首次启动为一份空清单。程序会在旁边创建「PinDo-Preview-Data」目录。已用过早期版本的机器可能会迁移已有数据。测试空白环境时，可运行 ` .\PinDo-Preview.exe --data "指定测试目录\tasks.json" `，应使用全新的可写目录，勿指向自己的任务库。
+
+发布包可以运行 `.\测试\构建预览版.ps1 -Package` 生成。安装 Node.js 后，脚本会测试浏览器右键扩展和 Windows 核心功能，并只打包指定文件到 `PinDo-v0.5.0-Windows.zip`。构建时不应从应用数据目录收集文件。可用 `.\测试\构建预览版.ps1` 仅执行编译和回归。详见[通知识别与测试](preview-0.5.md)。
 
 如需重新生成图标，安装 Inkscape 后执行 ` .\测试\生成图标.ps1 -Inkscape '实际路径\inkscape.com' `。正常编译不需要这一步。
 
@@ -37,7 +39,7 @@ try {
 }
 ```
 
-构建产物在 `安卓\PinDo.apk`。自行签名的包无法覆盖安装不同签名的官方包。使用独立测试设备或先妥善备份。仓库不提供官方私钥。
+构建产物在 `安卓\PinDo-v0.5.0.apk`。自行签名的包无法覆盖安装不同签名的官方包。使用独立测试设备或先妥善备份。仓库不提供官方私钥。
 
 ## 回归测试
 
@@ -48,7 +50,7 @@ python -B .\测试\同步互操作.py --java $env:JAVA_HOME --gson '实际路径
 $test = Join-Path $env:TEMP 'PinDo-SyncTests.exe'
 .\测试\编译电脑版.ps1 -Output $test -TestSource (Resolve-Path .\测试\WindowsSyncTests.cs).Path -EntryPoint WindowsSyncTests
 python -B .\测试\窗口同步验证.py $test
-.\测试\安卓启动\启动回归.ps1 -JavaHome $env:JAVA_HOME
+.\安卓\ui-tests\启动回归.ps1 -JavaHome $env:JAVA_HOME
 ```
 
 最后一项使用 Robolectric 模拟 Android 13 和 15。首次运行会联网下载 Maven、Android 测试运行库和依赖。测试依赖无需随 Windows 和 Android 程序分发。

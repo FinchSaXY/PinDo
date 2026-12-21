@@ -114,6 +114,38 @@ final class TaskBoard extends BoardViews {
         cloud.setMinHeight(dp(38));
         cloud.setOnClickListener(v -> owner.showSyncSettings());
         footer.addView(cloud,flex());
+        TextView paste = pill("粘贴添加",12,GREEN,PAPER,36,10,true);
+        paste.setOnClickListener(v -> {
+            if (ready) owner.pasteTask();
+            else toast("请等看板加载完成后再粘贴");
+        });
+        paste.setTooltipText("点按粘贴文字。分屏时也可将选中的文字拖到看板上。");
+        footer.addView(paste,margins(WRAP,WRAP,0,5,0,0,0));
+        setOnDragListener((v,event) -> {
+            if (disposed || event.getLocalState() != null) return false;
+            switch (event.getAction()) {
+                case DragEvent.ACTION_DRAG_STARTED:
+                    // Rejecting STARTED would also lose DROP if loading finishes mid-drag.
+                    return TextCapture.accepts(event.getClipDescription());
+                case DragEvent.ACTION_DRAG_ENTERED:
+                case DragEvent.ACTION_DRAG_LOCATION:
+                    String hint = ready ? "松开识别" : "请稍候…";
+                    if (!hint.contentEquals(paste.getText())) paste.setText(hint);
+                    return true;
+                case DragEvent.ACTION_DROP:
+                    if (!ready) {
+                        toast("请等看板加载完成后再拖入");
+                        return false;
+                    }
+                    return owner.receiveText(TextCapture.clip(event.getClipData()));
+                case DragEvent.ACTION_DRAG_EXITED:
+                case DragEvent.ACTION_DRAG_ENDED:
+                    paste.setText("粘贴添加");
+                    return true;
+                default:
+                    return true;
+            }
+        });
         count = label("",12,MUTED,false);
         footer.addView(count,margins(WRAP,WRAP,0,8,0,0,0));
         addView(footer,margins(MATCH,WRAP,0,3,0,3,0));
@@ -401,6 +433,15 @@ final class TaskBoard extends BoardViews {
         long days = due == null ? 0 : ChronoUnit.DAYS.between(today,due);
         if (due != null) meta += (meta.isEmpty() ? "" : " · ") + (days == 0 ? "今天" :
                 (days < 0 && !done ? "逾期 " : "") + due.format(SHORT));
+        String time = NoticeDraft.text(item, "DueTime");
+        if (due != null && !time.isEmpty()) meta += " " + time;
+        String place = NoticeDraft.text(item, "Location");
+        if (!place.isEmpty()) {
+            TextView venue = label(place,12,foreground,false);
+            venue.setMaxLines(2);
+            venue.setEllipsize(TextUtils.TruncateAt.END);
+            frame.addView(venue,margins(MATCH,WRAP,0,0,3,0,0));
+        }
         if (hasChildren) {
             int complete = 0;
             for (JsonElement step : children(item)) if (data.isDone(step.getAsJsonObject())) complete++;
@@ -673,16 +714,20 @@ final class TaskBoard extends BoardViews {
     private void settingsMenu(View anchor) {
         PopupMenu menu = menu(anchor);
         if (ready) {
+            action(menu,"从剪贴板添加",owner::pasteTask);
             action(menu,"分类设置",() -> owner.editProfile(true));
             action(menu,"状态管理",() -> owner.editProfile(false));
             action(menu,"看板名称",this::rename);
             action(menu,"背景颜色与透明度",this::appearance);
         }
         action(menu,"坚果云同步",owner::showSyncSettings);
+        action(menu,ReminderReceiver.enabled(owner) ? "手机提醒 · 已开启" : "手机提醒 · 未开启",owner::phoneReminders);
         action(menu,"导入备份",() -> owner.transfer(true));
         if (ready) action(menu,"导出备份",() -> owner.transfer(false));
         action(menu,"操作提示",() -> show(new AlertDialog.Builder(owner).setTitle("操作提示")
-                .setMessage("点看板名称可修改标题。长按分类可以固定或取消固定。\n\n点任务标题编辑，长按标题可拖动排序。点右侧状态切换，长按可直接选择。父任务的状态由子任务决定。\n\n点任务右下角的更多按钮可添加子任务。")
+                .setMessage("分屏时，如果对方应用支持跨应用拖放，按住选中的文字拖到看板任意位置，看到「松开识别」后松手。\n\n"
+                        + "拖不动时，可将文字分享给 PinDo，或先复制再点「粘贴添加」。核对内容后点「添加」。\n\n"
+                        + "点看板名称可修改标题。长按分类可以固定或取消固定。\n\n点任务标题编辑，长按标题可拖动排序。点右侧状态切换，长按可直接选择。父任务的状态由子任务决定。\n\n点任务右下角的更多按钮可添加子任务。")
                 .setPositiveButton("知道了",null)));
         menu.show();
     }

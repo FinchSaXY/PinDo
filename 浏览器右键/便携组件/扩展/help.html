@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>添加到 PinDo</title>
+  <style>
+    body { font: 15px/1.6 "Microsoft YaHei", sans-serif; margin: 24px; color: #163c40; background: #f1faf8; }
+    header { font-size: 16px; font-weight: bold; color: #15746d; }
+    img { vertical-align: middle; margin-right: 10px; }
+    h1 { font-size: 21px; margin: 18px 0 6px; }
+    p { margin: 4px 0; }
+    section { display: none; }
+    section:target { display: block; }
+  </style>
+</head>
+<body>
+  <header><img src="PinDo.png" width="36" height="36" alt="">PinDo</header>
+  <section id="setup">
+    <h1>浏览器找不到连接程序</h1>
+    <p>在「浏览器右键」文件夹运行「注册连接.cmd」，确认扩展从同一文件夹加载。若移动了文件夹，请重新注册和加载。</p>
+  </section>
+  <section id="offline">
+    <h1>请先打开 PinDo 0.5.0</h1>
+    <p>没有收到预览版的响应。检查是否已有任务窗口打开，再回到网页重试。</p>
+  </section>
+  <section id="busy">
+    <h1>先处理打开的任务窗口</h1>
+    <p>请回到 PinDo，保存或取消当前任务，再试一次。</p>
+  </section>
+  <section id="selection">
+    <h1>请重新选择文字</h1>
+    <p>选中一条任务，长度上限为 4096 个字符。过长的消息可以分段添加。</p>
+  </section>
+</body>
+</html>

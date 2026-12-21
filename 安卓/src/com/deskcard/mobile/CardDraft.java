@@ -36,6 +36,9 @@ final class CardDraft {
                 // Keep new root tasks ahead of older peers, just like the desktop list.
                 for (int i = board.tasks.size() - 1; i > 0; --i) board.tasks.set(i, board.tasks.get(i - 1));
                 board.tasks.set(0, item);
+                for (Profiles.Option status : profiles.statuses()) {
+                    if ("doing".equals(status.id)) { profiles.setStatus(item, status.id); break; }
+                }
                 if (categoryId != null) for (Profiles.Option option : profiles.categories()) {
                     if (categoryId.equals(option.id)) { profiles.setCategory(item, option.id); break; }
                 }
@@ -62,6 +65,7 @@ final class CardDraft {
     void setStatus(String value) { profiles().setStatus(task(), value); }
     void setCategory(String value) { profiles().setCategory(task(), value); }
     void remove() { profiles().removeTask(id); }
+    boolean alreadyCaptured(String original) { return NoticeDraft.duplicate(source, original); }
 
     void finish(String title, String due, int priority, String note) {
         JsonObject item = task();
