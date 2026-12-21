@@ -8,20 +8,20 @@ PinDo 可以在本机识别通知、提醒会议、跟踪子任务进度。第�
 
 ## 选对下载文件
 
-- **Windows**　下载 [Windows 压缩包](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.1/PinDo-v0.5.1-Windows.zip)，右键选「全部解压」，放到自己能写入的固定文件夹。进入解压后的「划词预览版」文件夹，双击 `PinDo-Preview.exe`。建议使用 Windows 10 或 11，需要 .NET Framework 4.8。请保留程序旁的 `PinDo-Preview-Data` 文件夹。
-- **Android**　用 Android 8.0 或更高版本的手机打开[安卓安装包](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.1/PinDo-v0.5.1-Android.apk)，下载后在「下载」中点 APK 安装。手机上的看板在应用内打开，当前版本没有桌面小组件。
+- **Windows**　下载 [Windows 压缩包](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.2/PinDo-v0.5.2-Windows.zip)，右键选「全部解压」，放到自己能写入的固定文件夹。进入解压后的「划词预览版」文件夹，双击 `PinDo-Preview.exe`。建议使用 Windows 10 或 11，需要 .NET Framework 4.8。请保留程序旁的 `PinDo-Preview-Data` 文件夹。
+- **Android**　用 Android 8.0 或更高版本的手机打开[安卓安装包](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.2/PinDo-v0.5.1-Android.apk)，下载后在「下载」中点 APK 安装。手机上的看板在应用内打开，当前版本没有桌面小组件。
 
-发布页里的 `Source code` 是给开发者的源码。Windows 版未做 Authenticode 签名。可在下载目录打开 PowerShell，运行下面的命令，把对应文件的 SHA-256 与[发布页校验值](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.1/SHA256SUMS.txt)逐字比对，大小写不影响结果。若不一致，请勿使用。
+发布页里的 `Source code` 是给开发者的源码。Windows 版未做 Authenticode 签名。可在下载目录打开 PowerShell，运行下面的命令，把对应文件的 SHA-256 与[发布页校验值](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.2/SHA256SUMS.txt)逐字比对，大小写不影响结果。若不一致，请勿使用。
 
 ```powershell
-Get-FileHash .\PinDo-v0.5.1-* -Algorithm SHA256
+Get-FileHash .\PinDo-v*-* -Algorithm SHA256
 ```
 
 ## 第一条通知怎么加
 
 **安卓推荐用复制。** 长按通知，选择整条消息并复制。打开 PinDo，点看板底部的「粘贴添加」，检查名称、日期、时刻、地点，再点「添加」。取消就不会新建任务。微信、记事本等应用可能无法把选区拖给 PinDo，即使开了分屏也一样。系统选词、分享纯文字和拖放均为可选尝试。[查看安卓说明](../安卓/使用说明.md)
 
-**电脑可以直接选中后右击。** 保持 PinDo 运行，在原应用双击或拖动选中文字，右击选区，点「＋ 添加到 PinDo」。看到「已添加」就保存好了。支持系统选区的应用还可使用 Ctrl+A。微信建议在选中后 12 秒内右击。看不到按钮时，检查「设置 → 划词右键」，或复制后按 Ctrl+Alt+Shift+D 预览。微信里的添加操作可能覆盖剪贴板。
+**电脑可以直接选中后右击。** 保持 PinDo 运行，在原应用双击或拖动选中文字，右击选区，点「＋ 添加到 PinDo」。看到「已添加」就保存好了。原菜单向下展开时，按钮在菜单上方。向上展开时，按钮在下方。如果靠近屏幕边缘，也可以在菜单侧边找到它。支持系统选区的应用还可使用 Ctrl+A。微信建议在选中后 12 秒内右击。看不到按钮时，检查「设置 → 划词右键」，或复制后按 Ctrl+Alt+Shift+D 预览。微信里的添加操作可能覆盖剪贴板。
 
 **开启提醒。** 有明确日期和时刻的会议、培训和讲座通常提前 15 分钟提醒，普通任务默认到点提醒。可在编辑页调整或关闭。Windows 需要保持程序运行，安卓需要在「设置 → 手机提醒」中启用并允许系统通知。
 
@@ -50,8 +50,8 @@ Get-FileHash .\PinDo-v0.5.1-* -Algorithm SHA256
 
 ## 备份和升级
 
-1. **从 Windows 0.4.1 升级。** 右击托盘图标，点「关闭程序」，备份旧程序旁的「桌面任务卡片数据」整个文件夹。把 0.5.1 解压到新的固定目录，运行 `PinDo-Preview.exe`。按提示「备份并导入」，或进「设置 → 备份与迁移」，选择旧版 `PinDo.exe` 或备份中的 `tasks.json`。核对路径和条数后导入。旧清单保留，新版已有清单不会被直接覆盖。
-2. **从 Windows 0.5.0 或同系列预览版升级。** 先用「设置 → 备份与迁移 → 立即备份」。退出后覆盖原程序文件，保留原位置的 `PinDo-Preview-Data`。升级后只用新版，避免同时运行两套程序。
+1. **从 Windows 0.4.1 升级。** 右击托盘图标，点「关闭程序」，备份旧程序旁的「桌面任务卡片数据」整个文件夹。把 0.5.2 解压到新的固定目录，运行 `PinDo-Preview.exe`。按提示「备份并导入」，或进「设置 → 备份与迁移」，选择旧版 `PinDo.exe` 或备份中的 `tasks.json`。核对路径和条数后导入。旧清单保留，新版已有清单不会被直接覆盖。
+2. **从 Windows 0.5.1、0.5.0 或同系列预览版升级。** 先用「设置 → 备份与迁移 → 立即备份」。退出后覆盖原程序文件，保留原位置的 `PinDo-Preview-Data`。升级后只用新版，避免同时运行两套程序。
 3. **手机覆盖安装。** 先在「设置 → 导出备份」保存一份备份。安装新版 APK，无需卸载。若提示签名不一致，请先确认来源，避免卸载造成数据丢失。
 4. **核对同步。** 从其他目录导入任务时，账号、应用密码和同步进度不会跟着搬过来。要继续同步，请进「设置 → 坚果云同步」重新连接，等电脑显示「已同步到坚果云」，再在手机点「同步 → 立即同步」。先让所有设备升级再同步，以免旧版编辑时漏掉新字段。
 

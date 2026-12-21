@@ -272,6 +272,25 @@ namespace DeskCard
                 popup.Items.Add("搜一搜");
                 popup.Items.Add("引用");
                 var area = System.Windows.Forms.Screen.PrimaryScreen.WorkingArea;
+                // Simulate a menu resolving after the initial two checks, then
+                // flipping up while the same PinDo offer is still on screen.
+                var probe = new FakeCopy(captureSource.Handle, "Weixin");
+                var click = new Drawing.Point(area.Left + area.Width / 2, area.Top + area.Height / 2);
+                ShowOffer(probe.Window, click, probe);
+                for (int n = 0; n < 3; n++) CheckOffer(null, EventArgs.Empty);
+                popup.Show(click);
+                CheckOffer(null, EventArgs.Empty);
+                AssertCheck(offer != null, "offer survives delayed popup");
+                var top = offer.RootVisual.PointToScreen(new Point(0,0));
+                AssertCheck(top.Y + offerBounds.Height < popup.Top, "button above downward popup");
+                popup.Location = new Drawing.Point(click.X, click.Y - popup.Height);
+                CheckOffer(null, EventArgs.Empty);
+                top = offer.RootVisual.PointToScreen(new Point(0,0));
+                AssertCheck(top.Y > popup.Bottom, "button follows popup when it flips above the click");
+                AssertCheck(probe.Reads == 0 && probe.Requests == 0 && commands == 0, "layout cannot copy");
+                HideOffer();
+                popup.Close();
+                Console.WriteLine("PASS late popup and live direction change without clipboard access");
                 popup.Show(new Drawing.Point(area.Left + 125, area.Top + 160));
                 var source = new FakeCopy(popup.Handle, "Weixin") { Text = Meeting, TestOwnedMenu = true };
                 first.Click += delegate { commands++; source.Current++; };

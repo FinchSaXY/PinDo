@@ -80,32 +80,53 @@ namespace DeskCard
         // Check window metadata only. A drag can end near an unrelated tool window.
         internal static Rectangle FindMenu(IntPtr owner, Point click, double scale, bool chat = false)
         {
+            Rectangle ignored;
+            return FindMenu(owner, click, scale, chat, out ignored);
+        }
+
+        // Snapped or animated menus need not have a corner at the pointer.
+        // The extra rectangle is for layout only. Never use it to authorize Copy.
+        internal static Rectangle FindMenu(IntPtr owner, Point click, double scale, bool chat, out Rectangle avoid,
+            IntPtr exclude = default(IntPtr))
+        {
+            avoid = Rectangle.Empty;
             uint source;
             if (owner == IntPtr.Zero || GetWindowThreadProcessId(owner, out source) == 0)
                 return Rectangle.Empty;
 
             var best = Rectangle.Empty;
+            var nearby = Rectangle.Empty;
             double nearest = Double.MaxValue;
             var name = new StringBuilder(256);
             EnumWindows(delegate(IntPtr hwnd, IntPtr data)
             {
                 uint pid;
                 Rect r;
-                if (hwnd == owner || GetWindowThreadProcessId(hwnd, out pid) == 0 || pid != source ||
+                if (hwnd == exclude || GetWindowThreadProcessId(hwnd, out pid) == 0 || pid != source ||
                     !IsWindowVisible(hwnd) || !GetWindowRect(hwnd, out r)) return true;
 
-                var box = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+                var raw = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
                 if (GetClassName(hwnd, name, name.Capacity) == 0) return true;
                 var style = GetWindowLong(hwnd, -16);
-                if (!IsMenuClass(name.ToString(), style) &&
-                    !(chat && IsChatPopup(name.ToString(), style, box, scale))) return true;
-                box = MenuFace(name.ToString(), style, GetWindowLong(hwnd, -20), box, scale);
+                string kind = name.ToString();
+                bool known = IsMenuClass(kind, style) || (chat && IsChatPopup(kind, style, raw, scale));
+                if (!known && (hwnd == owner || (style & 0xC0C00000u) != 0x80000000u)) return true;
+                var box = MenuFace(kind, style, GetWindowLong(hwnd, -20), raw, scale);
+                var obstacle = box.IsEmpty ? raw : box;
+                if (nearby.IsEmpty && obstacle.Width >= 80 * scale && obstacle.Width <= 640 * scale &&
+                    obstacle.Height >= 20 * scale && obstacle.Height <= 1200 * scale)
+                {
+                    int pad = (int)Math.Ceiling(16 * scale);
+                    if (Rectangle.Inflate(obstacle, pad, pad).Contains(click)) nearby = obstacle;
+                }
+                if (!known || hwnd == owner) return true;
                 var distance = MenuDistance(click, box, scale);
                 if (distance >= nearest) return true;
                 nearest = distance;
                 best = box;
                 return distance != 0; // EnumWindows visits the topmost candidate first.
             }, IntPtr.Zero);
+            avoid = best.IsEmpty ? nearby : best;
             return best;
         }
 
@@ -163,48 +184,57 @@ namespace DeskCard
             int gap = (int)Math.Ceiling(3 * scale);
             int h = Math.Min(area.Height, (int)Math.Ceiling(36 * scale));
             bool found = menu.Width > 0 && menu.Height > 0 && menu.IntersectsWith(area);
-            int w = Math.Min(area.Width, found ? menu.Width : (int)Math.Ceiling(148 * scale));
-            int x = found ? menu.Left : click.X;
-            int y = click.Y - h - gap;
+            int w = Math.Min(area.Width, found && !chat ? menu.Width : (int)Math.Ceiling(148 * scale));
             if (found)
             {
-                if (chat && menu.Top - h - gap >= area.Top)
+                // The edge nearest the original click stays close to the pointer
+                // regardless of the direction in which the app opened its menu.
+                bool up = Math.Abs(click.Y - menu.Bottom) < Math.Abs(click.Y - menu.Top);
+                int above = menu.Top - h - gap, below = menu.Bottom + gap;
+                int x = Math.Max(area.Left, Math.Min(menu.Left, area.Right - w));
+                if (up ? below + h <= area.Bottom : above >= area.Top)
+                    return new Rectangle(x, up ? below : above, w, h);
+
+                // At a display edge keep the button next to the clicked end of the
+                // menu. Clamping a candidate after choosing a side can put it back
+                // on top of the menu, so check the available width first.
+                int right = area.Right - menu.Right - gap, left = menu.Left - area.Left - gap;
+                bool nearLeft = Math.Abs(click.X - menu.Left) <= Math.Abs(click.X - menu.Right);
+                bool useLeft = left >= w && right >= w ? nearLeft : left >= right;
+                int free = useLeft ? left : right;
+                if (free >= Math.Min(w, 116 * scale))
                 {
-                    int width = Math.Min(area.Width, (int)Math.Ceiling(148 * scale));
-                    return new Rectangle(Math.Max(area.Left, Math.Min(menu.Left, area.Right - width)),
-                        menu.Top - h - gap, width, h);
+                    int sideWidth = Math.Min(w, free);
+                    int y = Math.Max(area.Top, Math.Min(up ? menu.Bottom - h : menu.Top, area.Bottom - h));
+                    return new Rectangle(useLeft ? menu.Left - gap - sideWidth : menu.Right + gap, y, sideWidth, h);
                 }
-                y = menu.Bottom + gap;
-                if (y + h > area.Bottom)
-                {
-                    y = menu.Top - gap - h;
-                    if (y < area.Top)
-                    {
-                        int right = area.Right - menu.Right - gap, left = menu.Left - area.Left - gap;
-                        bool useRight = right >= w || right >= left;
-                        int space = useRight ? right : left;
-                        if (space >= 116 * scale) w = Math.Min(w, space);
-                        x = useRight ? menu.Right + gap : menu.Left - gap - w;
-                        y = menu.Top;
-                    }
-                }
+                if (up ? above >= area.Top : below + h <= area.Bottom)
+                    return new Rectangle(x, up ? above : below, w, h);
+                return Rectangle.Empty;
             }
-            else if (y < area.Top)
+
+            // While waiting for a popup (or if the app draws it inline), leave
+            // the likely opening direction clear, including bottom corners.
+            bool lower = area.Bottom - click.Y < click.Y - area.Top;
+            int fallbackY = lower ? click.Y + gap : click.Y - gap - h;
+            int fallbackX = click.X;
+            bool atEdge = fallbackY < area.Top || fallbackY + h > area.Bottom;
+            if (atEdge || chat || click.Y - area.Top >= 88 * scale)
             {
-                // With no room above, leave the normal down-right opening menu clear.
-                if (click.X - gap - w >= area.Left)
-                {
-                    x = click.X - gap - w;
-                    y = click.Y;
-                }
+                // An inline menu can flip inside its own app even in the middle
+                // of the screen. Offset horizontally as well as vertically.
+                int reserve = (int)Math.Ceiling(172 * scale);
+                bool opensLeft = area.Right - click.X < reserve;
+                if (!opensLeft && click.X - gap - w >= area.Left)
+                    fallbackX = click.X - gap - w;
+                else if (opensLeft && click.X + gap + w <= area.Right)
+                    fallbackX = click.X + gap;
                 else
-                {
-                    x = click.X + (int)Math.Ceiling(172 * scale) + gap;
-                    y = click.Y;
-                }
+                    fallbackX = opensLeft ? click.X - reserve - gap - w : click.X + reserve + gap;
+                if (atEdge) fallbackY = lower ? click.Y - h : click.Y;
             }
-            return new Rectangle(Math.Max(area.Left, Math.Min(x, area.Right - w)),
-                Math.Max(area.Top, Math.Min(y, area.Bottom - h)), w, h);
+            return new Rectangle(Math.Max(area.Left, Math.Min(fallbackX, area.Right - w)),
+                Math.Max(area.Top, Math.Min(fallbackY, area.Bottom - h)), w, h);
         }
     }
 }

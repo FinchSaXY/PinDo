@@ -46,8 +46,23 @@ namespace DeskCard
             Check(SelectionPlacement.MenuDistance(new Point(315, 229), menu, 1) == 7, "menu opens left/up");
             Check(SelectionPlacement.MenuDistance(new Point(205, 191), menu, 1) == Double.MaxValue, "far popup");
             Check(SelectionPlacement.MenuDistance(click, area, 1) == Double.MaxValue, "large window");
-            Check(SelectionPlacement.Bounds(click, area, 1, menu) == new Rectangle(161, 235, 158, 36),
-                "row below menu");
+            var up = new Rectangle(800,619,162,181);
+            var bottomClick = new Point(up.Left,up.Bottom);
+            Check(!SelectionPlacement.Bounds(bottomClick, area, 1, Rectangle.Empty, true).IntersectsWith(up),
+                "unresolved popup must not cover an upward menu near the bottom");
+            // Some apps paint a menu inside their window, so there is no popup
+            // rectangle. Avoid both possible directions during late discovery.
+            foreach (int y in new [] {300,600,896})
+            {
+                var point = new Point(800,y);
+                var unknown = SelectionPlacement.Bounds(point,area,1,Rectangle.Empty,true);
+                Check(area.Contains(unknown) && !unknown.IntersectsWith(new Rectangle(800,y-181,162,181)) &&
+                    !unknown.IntersectsWith(new Rectangle(800,y,162,181)), "inline menu clears both directions");
+            }
+            Check(SelectionPlacement.Bounds(bottomClick, area, 1, up, true) == new Rectangle(800,803,148,36),
+                "place below upward Weixin menu near the pointer");
+            Check(SelectionPlacement.Bounds(click, area, 1, menu) == new Rectangle(161, 12, 158, 36),
+                "place above downward menu");
             Check(SelectionPlacement.Bounds(click, area, 1, Rectangle.Empty) == new Rectangle(161, 12, 148, 36),
                 "align above pointer when menu is unknown");
             Check(SelectionPlacement.Bounds(new Point(64,49),area,1,face,true) == new Rectangle(64,10,148,36),
@@ -61,8 +76,33 @@ namespace DeskCard
                 "leave space for the native Copy command near the top left");
             var other = new Rectangle(-1920, -120, 1920, 1040);
             var flipped = new Rectangle(-250, 570, 240, 320);
-            Check(SelectionPlacement.Bounds(new Point(-10, 890), other, 1.5, flipped) ==
-                new Rectangle(-250, 511, 240, 54), "row above menu on secondary monitor");
+            var beside = SelectionPlacement.Bounds(new Point(-10, 890), other, 1.5, flipped);
+            Check(other.Contains(beside) && beside.Right < flipped.Left && beside.Bottom == flipped.Bottom,
+                "row beside bottom-aligned menu on secondary monitor");
+            var snapped = new Rectangle(761,614,162,181);
+            Check(SelectionPlacement.MenuDistance(bottomClick, snapped, 1) == Double.MaxValue,
+                "an offset menu must not authorize Copy");
+            foreach (double dpi in new [] { 1.0, 1.25, 1.5, 2.0 })
+                foreach (var screen in new [] {area,other})
+                    foreach (bool chat in new [] {false,true})
+                        foreach (bool opensLeft in new [] {false,true})
+                            foreach (bool opensUp in new [] {false,true})
+                            {
+                                int width = (int)(162*dpi), height = (int)(181*dpi);
+                                int x = screen.Left + screen.Width/2, y = screen.Top + screen.Height/2;
+                                var rect = new Rectangle(opensLeft ? x-width : x, opensUp ? y-height : y, width, height);
+                                var row = SelectionPlacement.Bounds(new Point(x,y), screen, dpi, rect, chat);
+                                Check(screen.Contains(row) && (opensUp ? row.Top > rect.Bottom : row.Bottom < rect.Top),
+                                    "button follows popup direction at every DPI");
+                                y = opensUp ? screen.Bottom-1 : screen.Top+1;
+                                rect.Y = opensUp ? y-height : y;
+                                row = SelectionPlacement.Bounds(new Point(x,y), screen, dpi, rect, chat);
+                                Check(!row.IsEmpty && screen.Contains(row) && !row.IntersectsWith(rect) &&
+                                    (row.Right < rect.Left || row.Left > rect.Right) && row.Top <= y && row.Bottom >= y,
+                                    "at screen edge place alongside near pointer");
+                            }
+            Check(SelectionPlacement.Bounds(new Point(25,30),area,1,area,true).IsEmpty,
+                "never cover a menu if the entire work area is occupied");
             foreach (int x in new [] { 1, 730, 1410 })
             {
                 var tall = new Rectangle(x, 15, 170, 870);

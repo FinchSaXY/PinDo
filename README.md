@@ -15,9 +15,9 @@
 ## 下载与上手
 
 <p align="center">
-  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.1/PinDo-v0.5.1-Windows.zip">下载 Windows 0.5.1（ZIP）</a></strong>　·
-  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.1/PinDo-v0.5.1-Android.apk">下载安卓 0.5.1（APK）</a></strong>　·
-  <a href="https://github.com/FinchSaXY/PinDo/releases/tag/v0.5.1">v0.5.1 更新说明与校验值</a>
+  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.2/PinDo-v0.5.2-Windows.zip">下载 Windows 0.5.2（ZIP）</a></strong>　·
+  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.2/PinDo-v0.5.1-Android.apk">下载安卓 0.5.1（APK）</a></strong>　·
+  <a href="https://github.com/FinchSaXY/PinDo/releases/tag/v0.5.2">v0.5.2 更新说明与校验值</a>
 </p>
 
 <p align="center">
@@ -42,7 +42,7 @@
 ### Windows 10 / 11
 
 1. 完整解压 ZIP，进入「划词预览版」，双击 `PinDo-Preview.exe`。请放在有写入权限的文件夹中，电脑需要 .NET Framework 4.8。
-2. 在聊天或文档里双击或拖动选中文字，右击选区，点 **「＋ 添加到 PinDo」** 就保存了。想先看一眼识别结果，复制后按 `Ctrl+Alt+Shift+D`。
+2. 在聊天或文档里双击或拖动选中文字，右击选区，点 **「＋ 添加到 PinDo」** 就保存了。原菜单向上展开时，按钮会移到下方，空间不足时移到侧边。想先看一眼识别结果，复制后按 `Ctrl+Alt+Shift+D`。
 3. 点图钉让清单置顶。点 **「Pin」** 让鼠标穿过卡片，双击 **「Pin」** 恢复操作。
 
 ### Android 8.0 及以上

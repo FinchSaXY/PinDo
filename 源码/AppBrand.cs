@@ -10,15 +10,15 @@ using System.Windows.Media.Imaging;
 [assembly: AssemblyTitle(DeskCard.AppBrand.Name)]
 [assembly: AssemblyProduct(DeskCard.AppBrand.Name)]
 [assembly: AssemblyDescription("桌面待办与任务清单")]
-[assembly: AssemblyVersion("0.5.1.0")]
-[assembly: AssemblyFileVersion("0.5.1.0")]
-[assembly: AssemblyInformationalVersion("0.5.1")]
+[assembly: AssemblyVersion("0.5.2.0")]
+[assembly: AssemblyFileVersion("0.5.2.0")]
+[assembly: AssemblyInformationalVersion("0.5.2")]
 
 namespace DeskCard
 {
     internal static class AppBrand
     {
-        internal const string Name = "PinDo 0.5.1";
+        internal const string Name = "PinDo 0.5.2";
         internal static readonly BitmapFrame Large;
         private static readonly BitmapFrame Small;
 

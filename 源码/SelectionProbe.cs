@@ -126,7 +126,9 @@ namespace DeskCard
             try
             {
                 if (!CurrentPress(request)) return;
-                if (!immediate)
+                // Give the source app a frame to open its menu before exposing the button.
+                if (immediate) await Task.Delay(40);
+                else
                 {
                     if (request.Probe == null) return;
                     for (int i=0; i<18 && !request.Probe.IsCompleted; ++i)

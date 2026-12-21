@@ -93,7 +93,8 @@ namespace DeskCard
         private Drawing.Point offerPoint;
         private Drawing.Rectangle offerMenu;
         private TextBlock offerCaption;
-        private int placementTries, menuClickedAt, chosenAt;
+        private Drawing.Rectangle offerBounds;
+        private int menuClickedAt, chosenAt;
         private uint copiedSequence;
         private bool menuClicked;
         private bool disableRightClick;
@@ -183,10 +184,20 @@ namespace DeskCard
                 FinishSelectionCheck(rightPress,active,point,tick,recognized);
         }
 
-        private bool PositionOffer(double scale)
+        private bool PositionOffer(bool opening)
         {
+            // Read the DPI from the offer's monitor, not the one hosting the board.
+            double scale = offer.CompositionTarget.TransformToDevice.M11;
+            Drawing.Rectangle avoid;
+            var menu = SelectionPlacement.FindMenu(offeredCopy.Window, offerPoint, scale, offeredCopy.IsChat,
+                out avoid, offer.Handle);
+            if (!opening && avoid.IsEmpty) return true; // Keep the last position during animation gaps.
+            offerMenu = menu; // Only a strictly matched menu is eligible for the Copy command.
             var area = Forms.Screen.FromPoint(offerPoint).WorkingArea;
-            var box = SelectionPlacement.Bounds(offerPoint, area, scale, offerMenu, offeredCopy.IsChat);
+            var box = SelectionPlacement.Bounds(offerPoint, area, scale, avoid, offeredCopy.IsChat);
+            if (box.IsEmpty) return false;
+            if (!opening && box == offerBounds) return true;
+            offerBounds = box;
             return SetWindowPos(offer.Handle, TopmostWindow, box.Left, box.Top, box.Width, box.Height,
                 NoActivate | ShowPositionedWindow);
         }
@@ -199,11 +210,11 @@ namespace DeskCard
             offerPoint = p;
             copiedSequence = 0;
             menuClicked = false;
-            placementTries = 0;
+            offerMenu = Drawing.Rectangle.Empty;
             var area = Forms.Screen.FromPoint(p).WorkingArea;
             double scale = captureSource.CompositionTarget.TransformToDevice.M11;
-            offerMenu = SelectionPlacement.FindMenu(active, p, scale, offeredCopy.IsChat);
-            var box = SelectionPlacement.Bounds(p, area, scale, offerMenu, offeredCopy.IsChat);
+            // This initial rectangle only chooses a monitor for the hidden HWND.
+            var box = SelectionPlacement.Bounds(p, area, scale, Drawing.Rectangle.Empty);
             try
             {
                 var options = new HwndSourceParameters("添加到 PinDo", box.Width, box.Height) {
@@ -223,7 +234,8 @@ namespace DeskCard
                 button.MouseLeave += delegate { button.Background = Paint("#FCFEFD"); };
                 offer.RootVisual = button;
                 offerTime = Environment.TickCount;
-                if (!PositionOffer(offer.CompositionTarget.TransformToDevice.M11)) { HideOffer(); return; }
+                if (!PositionOffer(true)) { HideOffer(); return; }
+                offerTimer.Interval = TimeSpan.FromMilliseconds(45);
                 offerTimer.Start();
             }
             catch (System.ComponentModel.Win32Exception) { HideOffer(); }
@@ -245,8 +257,10 @@ namespace DeskCard
         {
             if (offer == null) return;
             int now = Environment.TickCount;
-            if (!offeredCopy.Active || unchecked((uint)(now - offerTime)) >= 6500u ||
-                capturing || !IsEnabled) { HideOffer(); return; }
+            uint age = unchecked((uint)(now - offerTime));
+            if (!offeredCopy.Active || age >= 6500u || capturing || !IsEnabled) { HideOffer(); return; }
+            if (age >= 225 && offerTimer.Interval.TotalMilliseconds < 120)
+                offerTimer.Interval = TimeSpan.FromMilliseconds(120);
             if (copiedSequence != 0)
             {
                 if (offeredCopy.FreshSequence() != copiedSequence) HideOffer();
@@ -264,13 +278,9 @@ namespace DeskCard
                 else if (unchecked((uint)(now - menuClickedAt)) > 950) HideOffer();
                 return;
             }
-            // Qt can create the popup just after the right button is released.
-            if (offerMenu.IsEmpty && placementTries++ < 2)
-            {
-                double scale = offer.CompositionTarget.TransformToDevice.M11;
-                offerMenu = SelectionPlacement.FindMenu(offeredCopy.Window, offerPoint, scale, offeredCopy.IsChat);
-                if (!offerMenu.IsEmpty && !PositionOffer(scale)) HideOffer();
-            }
+            // Some apps resize or flip a menu after the first visible frame.
+            // Keep tracking briefly even after the first match; stop on a click.
+            if (age < 950 && !PositionOffer(false)) HideOffer();
         }
 
         private void HideOffer()

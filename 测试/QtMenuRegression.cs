@@ -48,6 +48,11 @@ namespace DeskCard
                     if(menu!=new Rectangle(64,49,162,181)||!SelectionPlacement.HitPopup(target,h,menu,1)) return 1;
                     if(!SelectionPlacement.FindMenu(target,point,1,false).IsEmpty) return 2;
                     if(!SelectionPlacement.FindMenu(target,new Point(510,720),1,true).IsEmpty) return 3;
+                    Rectangle avoid;
+                    var edge = new Point(menu.Left + 55, menu.Bottom);
+                    if(!SelectionPlacement.FindMenu(target,edge,1,true,out avoid).IsEmpty || avoid!=menu) return 5;
+                    var row=SelectionPlacement.Bounds(edge,new Rectangle(0,0,1024,768),1,avoid,true);
+                    if(row.Top<=menu.Bottom) return 6;
                     ShowWindow(h,0);
                     if(!SelectionPlacement.FindMenu(target,point,1,true).IsEmpty) return 4;
                     Console.WriteLine("PASS live HWND: scope, shadow, hit, non-chat rejection and disappearance");
