@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="256" height="256">
+  <title>PinDo</title>
+<defs>
+  <linearGradient id="ocean" x1=".15" y1="0" x2=".77" y2="1">
+    <stop stop-color="#0bc0aa"/><stop offset=".55" stop-color="#008c8a"/><stop offset="1" stop-color="#01616f"/>
+  </linearGradient>
+  <linearGradient id="pin" x1=".3" y1="0" x2=".65" y2="1">
+    <stop stop-color="#ffed94"/><stop offset=".36" stop-color="#ffce50"/><stop offset="1" stop-color="#ff9d1a"/>
+  </linearGradient>
+  <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+    <stop stop-color="white" stop-opacity=".45"/><stop offset=".5" stop-color="white" stop-opacity=".07"/><stop offset="1" stop-color="#032b48" stop-opacity=".38"/>
+  </linearGradient>
+</defs>
+<rect x="2" y="2" width="124" height="124" rx="32" fill="url(#ocean)"/>
+<rect x="3" y="3" width="122" height="122" rx="31" fill="none" stroke="url(#edge)" stroke-width="2"/>
+<path d="M25 65 L51 91 L87 49" fill="none" stroke="#ffffff" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(87 49) rotate(41)" fill="url(#pin)" d="M-14 -22 H14 A6 6 0 0 1 14 -10 H9 L12 3 Q20 6 23 15 Q24.5 20 19 20 H-19 Q-24.5 20 -23 15 Q-20 6 -12 3 L-9 -10 H-14 A6 6 0 1 1 -14 -22Z"/>
+</svg>

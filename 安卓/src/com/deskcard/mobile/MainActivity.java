@@ -1,0 +1,1089 @@
+package com.deskcard.mobile;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Context;
+import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.util.AtomicFile;
+import android.util.Patterns;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+
+import java.io.File;
+import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.text.DateFormat;
+import java.time.LocalDate;
+import java.util.Date;
+import java.util.Map;
+import java.util.StringJoiner;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+
+public final class MainActivity extends Activity {
+    private static final int IMPORT = 1;
+    private static final int EXPORT = 2;
+    private static final int EXPORT_CONFLICTS = 3;
+    private static final long FOREGROUND_SYNC_INTERVAL = 2 * 60_000L;
+    private static final int BACKGROUND = 0xFFE7F4F3;
+    private static final int PAPER = Color.WHITE;
+    private static final int INK = 0xFF183C43;
+    private static final int MUTED = 0xFF47686C;
+    private static final int GREEN = 0xFF21756F;
+    private static final int OUTLINE = 0xFFAACFCB;
+    private static final int ERROR = 0xFF9A2519;
+    private static Session sharedSession;
+
+    private Session session;
+    private TaskBoard board;
+    private CardEditor editor;
+    private AlertDialog profilePrompt;
+    private static final int EDIT_IMAGE = 2218;
+
+    private AlertDialog replacementPrompt;
+    private AlertDialog syncPrompt;
+    private AlertDialog accountSwitchPrompt;
+    private TextView syncStatus;
+    private Button syncNow;
+    private Button exportConflicts;
+    private boolean resumed;
+    private final Runnable foregroundSync = new Runnable() {
+        @Override public void run() {
+            if (board != null) board.refreshDate();
+            session.requestSync();
+            Session.MAIN.postDelayed(this, FOREGROUND_SYNC_INTERVAL);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedState) {
+        super.onCreate(savedState);
+        String lastError = TaskApplication.previousError(this);
+        if (lastError != null) {
+            showLastError(lastError);
+            return;
+        }
+        openTasks();
+    }
+
+    private void openTasks() {
+        session = getSession(getApplicationContext());
+        buildScreen();
+        session.owner = this;
+        render();
+        if (resumed) foregroundSync.run();
+    }
+
+    private void showLastError(String report) {
+        // This screen is deliberately independent of task parsing and cloud configuration.
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(22), dp(58), dp(22), dp(36));
+        panel.addView(label("上次运行意外中断", 21, INK));
+        TextView hint = label("可长按复制下方记录，帮助定位问题。记录只保存在本机，未包含账号、密码或任务内容。", 15, MUTED);
+        hint.setPadding(0, dp(12), 0, dp(16));
+        panel.addView(hint);
+        Button retry = new Button(this);
+        retry.setText("继续打开任务");
+        retry.setOnClickListener(view -> {
+            retry.setEnabled(false);
+            TaskApplication.clearError(this);
+            openTasks();
+        });
+        panel.addView(retry);
+        TextView diagnostic = label(report, 13, INK);
+        diagnostic.setPadding(0, dp(16), 0, 0);
+        diagnostic.setTextIsSelectable(true);
+        panel.addView(diagnostic);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(panel);
+        setContentView(scroll);
+    }
+
+    private static Session getSession(Context context) {
+        if (sharedSession == null) {
+            sharedSession = new Session(context);
+            sharedSession.load();
+            sharedSession.loadAccount();
+        }
+        return sharedSession;
+    }
+
+    static void backgroundSync(Context context, Consumer<Boolean> completion) {
+        getSession(context).requestBackgroundSync(completion);
+    }
+
+    static void cancelBackgroundSync(Consumer<Boolean> completion) {
+        if (sharedSession != null) sharedSession.cancelBackgroundSync(completion);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+        if (session == null) return;
+        showReplacementPrompt();
+        foregroundSync.run();
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        if (session != null) Session.MAIN.removeCallbacks(foregroundSync);
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (session != null && session.owner == this) {
+            session.owner = null;
+        }
+        if (replacementPrompt != null) {
+            replacementPrompt.dismiss();
+        }
+        if (editor != null) editor.dismiss();
+        if (profilePrompt != null) profilePrompt.dismiss();
+        if (board != null) board.dispose();
+        if (syncPrompt != null) {
+            syncPrompt.dismiss();
+        }
+        if (accountSwitchPrompt != null) {
+            accountSwitchPrompt.dismiss();
+        }
+        super.onDestroy();
+    }
+
+    private void buildScreen() {
+        LinearLayout screen = new LinearLayout(this);
+        screen.setOrientation(LinearLayout.VERTICAL);
+        screen.setBackgroundColor(BACKGROUND);
+        screen.setPadding(dp(6), dp(6), dp(6), dp(6));
+        board = new TaskBoard(this);
+        screen.addView(board, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(screen);
+        applyInsets(screen);
+        screen.requestApplyInsets();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyInsets(View screen) {
+        if (Build.VERSION.SDK_INT < 30) {
+            getWindow().setStatusBarColor(BACKGROUND);
+            getWindow().setNavigationBarColor(BACKGROUND);
+            getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            return;
+        }
+        if (Build.VERSION.SDK_INT < 35) {
+            getWindow().setDecorFitsSystemWindows(false);
+            getWindow().setStatusBarColor(Color.TRANSPARENT);
+            getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        }
+        // PhoneWindow has no decor on a cold launch until its content is installed.
+        // Obtain the controller from the attached view when insets actually arrive.
+        screen.setOnApplyWindowInsetsListener((view, insets) -> {
+            WindowInsetsController controller = view.getWindowInsetsController();
+            if (controller != null) {
+                int appearance = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                if ((controller.getSystemBarsAppearance() & appearance) != appearance) {
+                    controller.setSystemBarsAppearance(appearance, appearance);
+                }
+            }
+            Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            view.setPadding(dp(6) + safe.left, dp(6) + safe.top,
+                dp(6) + safe.right, dp(6) + safe.bottom);
+            return insets;
+        });
+    }
+
+    private void render() {
+        if (board == null || session == null) return;
+        boolean ready = session.operation == null && session.importCandidate == null;
+        board.update(session.data, ready, session.accountLoaded, session.cloudSummary(),
+                session.accountFailure != null || (session.syncEnabled() &&
+                (session.syncFailure != null || session.conflictCount() > 0)),
+                session.operation == null ? session.feedback : session.operation,
+                session.operation == null && session.error);
+        renderSyncSettings();
+        showReplacementPrompt();
+    }
+
+    void taskEditor(String taskId, String parentId, String category, String filter) {
+        if (!available() || editor != null) return;
+        editor = new CardEditor(this, session.data, taskId, parentId, category, filter, this::mutate, () -> {
+            editor = null;
+            session.pumpSync();
+        });
+        editor.show();
+    }
+
+    void editProfile(boolean categories) {
+        if (!available() || profilePrompt != null) return;
+        profilePrompt = ProfileDialog.show(this, session.data, categories, this::mutate);
+        profilePrompt.setOnDismissListener(dialog -> {
+            profilePrompt = null;
+            session.pumpSync();
+        });
+    }
+
+    boolean pickEditorImage() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.setType("image/*");
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(intent, EDIT_IMAGE);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException failure) {
+            return false;
+        }
+    }
+
+    boolean available() {
+        return session.data != null && session.operation == null && session.importCandidate == null;
+    }
+
+    void mutate(Consumer<TaskData> change) {
+        if (available()) session.change(change);
+    }
+
+    boolean hasConflicts() { return session.conflictCount() != 0; }
+    void resumeSync() { if (session.owner == this) session.pumpSync(); }
+    void retryRead() { if (session.operation == null) session.load(); }
+    void transfer(boolean importing) {
+        if (session.operation != null || session.importCandidate != null) return;
+        if (importing) chooseDocument(IMPORT);
+        else if (session.data != null) session.exportPickerOpen = chooseDocument(EXPORT);
+    }
+
+    private boolean chooseDocument(int request) {
+        boolean importing = request == IMPORT;
+        Intent intent = new Intent(importing ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(importing ? "*/*" : request == EXPORT_CONFLICTS ? "application/json" : "application/zip");
+        if (!importing) {
+            intent.putExtra(Intent.EXTRA_TITLE, request == EXPORT_CONFLICTS
+                ? "PinDo-冲突版本-" + LocalDate.now() + ".json"
+                : "PinDo-" + LocalDate.now() + ".zip");
+        }
+        try {
+            startActivityForResult(intent, request);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException failure) {
+            session.setFeedback("无法打开系统文件选择器。", true);
+            return false;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent intent) {
+        super.onActivityResult(request, result, intent);
+        if (request == EDIT_IMAGE) {
+            if (editor != null) editor.onImage(result == RESULT_OK && intent != null ? intent.getData() : null);
+            return;
+        }
+        if (request == EXPORT) {
+            session.exportPickerOpen = false;
+        }
+        if ((request == IMPORT || request == EXPORT || request == EXPORT_CONFLICTS)
+            && result == RESULT_OK && intent != null
+            && intent.getData() != null) {
+            session.receiveDocument(request, intent.getData());
+        } else if (request == EXPORT) {
+            render();
+            session.pumpSync();
+        } else if (request == EXPORT_CONFLICTS) {
+            session.conflictExport = null;
+        }
+    }
+
+    void showSyncSettings() {
+        if (syncPrompt != null || !session.accountLoaded) return;
+        SyncAccount account = session.account;
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        fields.setPadding(dp(24), dp(8), dp(24), dp(8));
+
+        CheckBox enabled = new CheckBox(this);
+        enabled.setText("自动同步");
+        enabled.setChecked(account == null || account.enabled);
+        fields.addView(enabled);
+
+        EditText email = new EditText(this);
+        email.setSingleLine();
+        email.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        if (account != null) email.setText(account.email);
+        addField(fields, "坚果云邮箱", email);
+
+        EditText password = new EditText(this);
+        password.setSingleLine();
+        password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        password.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        if (account != null) password.setHint("留空保留当前应用密码");
+        addField(fields, "坚果云应用密码", password);
+        TextView hint = label("请使用与电脑相同的坚果云账号。保存后会自动合并两端任务，删除操作也会同步。应用密码可在坚果云「账户信息 → 安全选项」生成。", 13, MUTED);
+        fields.addView(hint);
+        if (account != null) {
+            fields.addView(label("更换账号会合并本机与新账号上的任务。", 13, MUTED));
+        }
+
+        syncStatus = label("", 14, MUTED);
+        syncStatus.setPadding(0, dp(12), 0, dp(8));
+        syncStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        fields.addView(syncStatus);
+
+        syncNow = button("立即同步", false);
+        syncNow.setOnClickListener(view -> session.requestSync());
+        fields.addView(syncNow);
+        exportConflicts = button("导出冲突版本", false);
+        exportConflicts.setOnClickListener(view -> {
+            if (session.prepareConflictExport() && !chooseDocument(EXPORT_CONFLICTS)) session.conflictExport = null;
+        });
+        LinearLayout.LayoutParams conflictLayout = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        conflictLayout.topMargin = dp(8);
+        fields.addView(exportConflicts, conflictLayout);
+
+        ScrollView form = new ScrollView(this);
+        form.addView(fields);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle("坚果云同步")
+            .setView(form)
+            .setNegativeButton("关闭", null)
+            .setPositiveButton("保存", null)
+            .create();
+        syncPrompt = dialog;
+        dialog.setOnDismissListener(ignore -> {
+            syncPrompt = null;
+            syncStatus = null;
+            syncNow = null;
+            exportConflicts = null;
+        });
+        dialog.setOnShowListener(ignore -> {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+                String enteredEmail = email.getText().toString().trim();
+                String enteredPassword = password.getText().toString().trim();
+                if (account == null && !enabled.isChecked() && enteredEmail.isEmpty() && enteredPassword.isEmpty()) {
+                    dialog.dismiss();
+                    return;
+                }
+                if (!Patterns.EMAIL_ADDRESS.matcher(enteredEmail).matches()) {
+                    email.setError("请输入坚果云账号的邮箱");
+                    email.requestFocus();
+                    return;
+                }
+                if (enteredPassword.isEmpty() && account != null && enteredEmail.equalsIgnoreCase(account.email)) {
+                    enteredPassword = account.password;
+                }
+                if (enteredPassword.isEmpty()) {
+                    password.setError("请输入在坚果云生成的应用密码");
+                    password.requestFocus();
+                    return;
+                }
+                SyncAccount next = new SyncAccount(enteredEmail, enteredPassword, account, enabled.isChecked());
+                Runnable saveAccount = () -> session.configureSync(next, saved -> {
+                    if (saved && syncPrompt == dialog) dialog.dismiss();
+                });
+                if (account == null || account.accountId.equals(next.accountId)) {
+                    saveAccount.run();
+                    return;
+                }
+                accountSwitchPrompt = new AlertDialog.Builder(this)
+                    .setTitle("切换坚果云账号？")
+                    .setMessage("启用同步后，本机现有任务会上传到 " + enteredEmail + "，并和该账号里的云端任务合并。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("确认切换", (prompt, which) -> saveAccount.run())
+                    .create();
+                accountSwitchPrompt.setOnDismissListener(prompt -> accountSwitchPrompt = null);
+                accountSwitchPrompt.show();
+            });
+            renderSyncSettings();
+        });
+        dialog.show();
+    }
+
+    private void renderSyncSettings() {
+        if (syncStatus == null) return;
+        syncStatus.setText(session.syncStatusText());
+        syncNow.setEnabled(session.syncEnabled() && session.data != null && !session.syncRunning
+            && !session.accountSaving);
+        exportConflicts.setVisibility(session.conflictCount() > 0 ? View.VISIBLE : View.GONE);
+        Button save = syncPrompt.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (save != null) save.setEnabled(!session.accountSaving);
+    }
+
+    private void showReplacementPrompt() {
+        if (!resumed || session.owner != this || replacementPrompt != null || session.importCandidate == null
+            || session.operation != null || session.exportPickerOpen) {
+            return;
+        }
+        boolean recover = session.data == null;
+        String message = recover ? "本机任务文件无法读取。替换会使用此备份恢复任务和任务配置。"
+            : "导入会替换本机的全部任务、子任务和任务配置。";
+        if (session.syncEnabled()) message += "\n保存后，任务改动也会同步到已连接的设备。";
+        if (session.feedback != null) {
+            message = session.feedback + "\n\n" + message;
+        }
+        AlertDialog.Builder prompt = new AlertDialog.Builder(this)
+            .setTitle("替换本机任务？")
+            .setMessage(message)
+            .setNegativeButton("取消", (dialog, which) -> session.cancelImport())
+            .setPositiveButton("替换", (dialog, which) -> session.confirmImport())
+            .setOnCancelListener(dialog -> session.cancelImport());
+        if (!recover) {
+            prompt.setNeutralButton("先导出", (dialog, which) -> session.exportPickerOpen = chooseDocument(EXPORT));
+        }
+        replacementPrompt = prompt.create();
+        replacementPrompt.setOnDismissListener(dialog -> {
+            replacementPrompt = null;
+            showReplacementPrompt();
+            session.pumpSync();
+        });
+        replacementPrompt.show();
+    }
+
+
+
+    private void addField(LinearLayout fields, String name, View input) {
+        input.setId(View.generateViewId());
+        input.setMinimumHeight(dp(48));
+        TextView caption = label(name, 14, MUTED);
+        caption.setPadding(0, dp(10), 0, dp(2));
+        caption.setLabelFor(input.getId());
+        fields.addView(caption);
+        fields.addView(input, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+
+
+    private TextView label(String text, int scale, int color) {
+        TextView label = new TextView(this);
+        label.setText(text);
+        label.setTextSize(scale);
+        label.setTextColor(color);
+        return label;
+    }
+
+    private Button button(String text, boolean primary) {
+        Button button = new Button(this);
+        button.setText(text);
+        button.setAllCaps(false);
+        button.setTextSize(15);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setMinHeight(dp(48));
+        button.setMinimumHeight(dp(48));
+        button.setPadding(dp(8), dp(6), dp(8), dp(6));
+        button.setStateListAnimator(null);
+        button.setTextColor(new ColorStateList(
+            new int[][]{new int[]{-android.R.attr.state_enabled}, new int[0]},
+            new int[]{MUTED, primary ? Color.WHITE : GREEN}));
+        button.setBackground(feedbackDrawable(primary ? GREEN : PAPER, primary ? GREEN : OUTLINE, 12, true));
+        return button;
+    }
+
+    private GradientDrawable shape(int color, int border, int radius) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(radius));
+        if (border != Color.TRANSPARENT) {
+            drawable.setStroke(dp(1), border);
+        }
+        return drawable;
+    }
+
+    private RippleDrawable feedbackDrawable(int color, int border, int radius, boolean disableFill) {
+        GradientDrawable background = shape(color, border, radius);
+        if (disableFill) {
+            StateListDrawable states = new StateListDrawable();
+            states.addState(new int[]{-android.R.attr.state_enabled}, shape(0xFFE7EDE7, OUTLINE, radius));
+            states.addState(new int[0], background);
+            return new RippleDrawable(ColorStateList.valueOf(0x28245841), states, shape(Color.WHITE, 0, radius));
+        }
+        return new RippleDrawable(ColorStateList.valueOf(0x28245841), background, shape(Color.WHITE, 0, radius));
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private static String string(JsonObject object, String key) {
+        JsonElement value = object.get(key);
+        return value != null && value.isJsonPrimitive() ? value.getAsString() : "";
+    }
+
+
+
+    private interface Read<T> {
+        T run() throws IOException;
+    }
+
+    private static final class Session {
+        private static final String LOAD_FAILURE = "无法读取本机任务。原有文件仍保留，可以重试读取或导入备份。";
+        private static final ExecutorService IO = Executors.newSingleThreadExecutor();
+        private static final ExecutorService NETWORK = Executors.newSingleThreadExecutor();
+        private static final Handler MAIN = new Handler(Looper.getMainLooper());
+        private final Context context;
+        private final AtomicFile storage;
+        private MainActivity owner;
+        private TaskData data;
+        private TaskData importCandidate;
+        private String operation;
+        private String feedback;
+        private boolean error;
+        private boolean exportPickerOpen;
+        private int pendingRequest;
+        private Uri pendingUri;
+        private SyncAccount account;
+        private JsonObject syncState;
+        private String accountFailure;
+        private String syncFailure;
+        private boolean accountLoaded;
+        private boolean accountSaving;
+        private boolean syncRunning;
+        private boolean syncRequested;
+        private boolean backgroundScheduled = true;
+        private boolean invalidSyncState;
+        private long lastSync;
+        private int conflicts;
+        private Consumer<Boolean> backgroundCompletion;
+        private JsonObject conflictExport;
+        // Accessed only by NETWORK so WebDAV can reuse cached device documents between syncs.
+        private SyncAccount networkAccount;
+        private DriveSync networkDrive;
+
+        Session(Context context) {
+            this.context = context;
+            storage = new AtomicFile(new File(context.getFilesDir(), "task-data.zip"));
+        }
+
+        void load() {
+            run("正在读取本机任务…", LOAD_FAILURE, () -> {
+                File base = storage.getBaseFile();
+                File backup = new File(base.getPath() + ".bak");
+                try (InputStream stream = storage.openRead()) {
+                    return TaskData.readStored(stream);
+                } catch (FileNotFoundException failure) {
+                    if (base.exists() || backup.exists()) {
+                        throw failure;
+                    }
+                    TaskData.Stored empty = new TaskData.Stored();
+                    empty.data = TaskData.empty();
+                    return empty;
+                }
+            }, loaded -> {
+                data = loaded.data;
+                syncState = loaded.syncState;
+                invalidSyncState = loaded.invalidSyncState;
+                readConflictCount();
+            });
+        }
+
+        private void loadAccount() {
+            IO.execute(() -> {
+                try {
+                    SyncAccount saved = SyncAccount.load(context);
+                    long syncedAt = saved == null ? 0 : context.getSharedPreferences("sync_history", Context.MODE_PRIVATE)
+                        .getLong(saved.historyKey(), 0);
+                    MAIN.post(() -> {
+                        account = saved;
+                        accountLoaded = true;
+                        lastSync = syncedAt;
+                        readConflictCount();
+                        scheduleBackground();
+                        changed();
+                        if ((owner != null && owner.resumed) || backgroundCompletion != null) requestSync();
+                    });
+                } catch (IOException | RuntimeException failure) {
+                    MAIN.post(() -> {
+                        accountLoaded = true;
+                        accountFailure = "无法读取已保存的账号，请重新填写邮箱和应用密码。";
+                        changed();
+                        finishBackground(false);
+                    });
+                }
+            });
+        }
+
+        void configureSync(SyncAccount next, Consumer<Boolean> done) {
+            if (accountSaving) return;
+            accountSaving = true;
+            accountFailure = null;
+            changed();
+            IO.execute(() -> {
+                try {
+                    SyncAccount.store(context, next);
+                    long syncedAt = context.getSharedPreferences("sync_history", Context.MODE_PRIVATE)
+                        .getLong(next.historyKey(), 0);
+                    MAIN.post(() -> {
+                        lastSync = syncedAt;
+                        account = next;
+                        accountSaving = false;
+                        syncFailure = null;
+                        readConflictCount();
+                        scheduleBackground();
+                        changed();
+                        done.accept(true);
+                        if (next.enabled) queueSync();
+                        else {
+                            syncRequested = false;
+                            finishBackground(false);
+                        }
+                    });
+                } catch (IOException | RuntimeException failure) {
+                    MAIN.post(() -> {
+                        accountSaving = false;
+                        accountFailure = "无法保存加密的同步设置。";
+                        changed();
+                        done.accept(false);
+                        pumpSync();
+                    });
+                }
+            });
+        }
+
+        private void scheduleBackground() {
+            try {
+                backgroundScheduled = SyncJob.schedule(context, syncEnabled());
+            } catch (RuntimeException failure) {
+                backgroundScheduled = false;
+            }
+        }
+
+        boolean syncEnabled() {
+            return account != null && account.enabled;
+        }
+
+        String cloudSummary() {
+            if (!accountLoaded) return "正在读取同步设置…";
+            if (accountFailure != null) return "账号设置异常，点此查看";
+            if (accountSaving) return "正在保存同步设置…";
+            if (account == null) return "连接坚果云，同步电脑上的任务";
+            if (!syncEnabled()) return "仅在本机保存 · 点此开启同步";
+            if (syncRunning) return "正在与坚果云同步…";
+            if (syncFailure != null) return "同步未完成 · 点此查看原因";
+            if (conflicts > 0) return "有 " + conflicts + " 项冲突 · 请在电脑上处理";
+            if (lastSync == 0 || syncRequested) return "等待与坚果云同步";
+            return "坚果云 · 上次同步 " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                .format(new Date(lastSync));
+        }
+
+        String syncStatusText() {
+            StringJoiner status = new StringJoiner("\n");
+            if (accountFailure != null) status.add(accountFailure);
+            if (accountSaving) status.add("正在保存同步设置…");
+            if (!syncEnabled()) return status.add("同步未启用").toString();
+            if (syncRunning) status.add("正在同步…");
+            else if (syncFailure != null) status.add(syncFailure);
+            if (data == null) status.add("等待读取本机任务");
+            if (lastSync > 0) {
+                status.add("上次成功同步 " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                    .format(new Date(lastSync)));
+            } else status.add("还没有成功同步记录");
+            if (!backgroundScheduled) status.add("系统暂时无法安排后台同步。打开应用时会自动同步。");
+            if (conflictCount() > 0) {
+                status.add("有 " + conflictCount() + " 项同步冲突，可在电脑上查看和处理。");
+            }
+            return status.toString();
+        }
+
+        int conflictCount() {
+            return conflicts;
+        }
+
+        private JsonObject documentFor(SyncAccount selected) {
+            return stateFor(selected, "document");
+        }
+
+        private JsonObject stateFor(SyncAccount selected, String key) {
+            JsonObject accounts = accountsFor(selected);
+            JsonElement entry = accounts == null ? null : accounts.get(selected.accountId);
+            if (entry == null || !entry.isJsonObject()) return null;
+            JsonElement value = entry.getAsJsonObject().get(key);
+            return value != null && value.isJsonObject() ? value.getAsJsonObject() : null;
+        }
+
+        private JsonObject accountsFor(SyncAccount selected) {
+            if (invalidSyncState || syncState == null || selected == null
+                || !selected.device.equals(string(syncState, "device"))) return null;
+            JsonElement value = syncState.get("accounts");
+            return value != null && value.isJsonObject() ? value.getAsJsonObject() : null;
+        }
+
+        private void readConflictCount() {
+            JsonObject document = documentFor(account);
+            conflicts = 0;
+            if (document == null || !document.has("records") || !document.get("records").isJsonObject()) return;
+            for (Map.Entry<String, JsonElement> record : document.getAsJsonObject("records").entrySet()) {
+                if (DriveSync.hasConflict(record.getKey(), record.getValue())) conflicts++;
+            }
+        }
+
+        boolean prepareConflictExport() {
+            JsonObject document = documentFor(account);
+            if (conflictCount() == 0 || document == null) return false;
+            JsonObject records = new JsonObject();
+            for (Map.Entry<String, JsonElement> record : document.getAsJsonObject("records").entrySet()) {
+                if (DriveSync.hasConflict(record.getKey(), record.getValue())) {
+                    records.add(record.getKey(), record.getValue());
+                }
+            }
+            conflictExport = new JsonObject();
+            conflictExport.addProperty("version", 1);
+            conflictExport.add("records", records);
+            return true;
+        }
+
+        void requestBackgroundSync(Consumer<Boolean> completion) {
+            backgroundCompletion = completion;
+            if (accountLoaded) requestSync();
+        }
+
+        void cancelBackgroundSync(Consumer<Boolean> completion) {
+            if (backgroundCompletion == completion) backgroundCompletion = null;
+        }
+
+        private void finishBackground(boolean retry) {
+            Consumer<Boolean> completion = backgroundCompletion;
+            if (completion != null) {
+                MAIN.post(() -> {
+                    if (backgroundCompletion != completion) return;
+                    backgroundCompletion = null;
+                    completion.accept(retry);
+                });
+            }
+        }
+
+        void requestSync() {
+            if (!accountLoaded || accountSaving) return;
+            if (!syncEnabled()) {
+                finishBackground(false);
+                return;
+            }
+            if (!syncRunning) queueSync();
+        }
+
+        private void queueSync() {
+            if (!syncEnabled()) return;
+            syncRequested = true;
+            pumpSync();
+        }
+
+        void pumpSync() {
+            if (syncRunning || !syncRequested || !syncEnabled() || accountSaving || !canApplySync()) return;
+            if (data == null) {
+                syncRequested = false;
+                finishBackground(true);
+                return;
+            }
+            TaskData start = data;
+            SyncAccount selected = account;
+            JsonObject baseline = stateFor(selected, "baseline");
+            JsonObject document = documentFor(selected);
+            boolean sameAccount = accountsFor(selected) != null
+                && selected.accountId.equals(string(syncState, "activeAccount"));
+            syncRunning = true;
+            syncRequested = false;
+            syncFailure = null;
+            changed();
+            NETWORK.execute(() -> {
+                try {
+                    if (networkAccount != selected) {
+                        networkDrive = new DriveSync(selected.email, selected.password);
+                        networkAccount = selected;
+                    }
+                    DriveSync drive = networkDrive;
+                    DriveSync.Result result = drive.pull(start.snapshot(), baseline, document, selected.device, sameAccount);
+                    TaskData merged = TaskData.fromSnapshot(result.snapshot);
+                    MAIN.post(() -> applySync(selected, drive, start, result, merged));
+                } catch (IOException | RuntimeException failure) {
+                    MAIN.post(() -> failSync(selected, failure));
+                }
+            });
+        }
+
+        private boolean canApplySync() {
+            return operation == null && importCandidate == null && !exportPickerOpen
+                && (owner == null || (owner.editor == null && owner.profilePrompt == null
+                    && (owner.board == null || !owner.board.interacting())));
+        }
+
+        private void applySync(SyncAccount selected, DriveSync drive, TaskData start,
+                               DriveSync.Result result, TaskData merged) {
+            if (account != selected || accountSaving || data != start || !canApplySync()) {
+                syncRunning = false;
+                changed();
+                requestSync();
+                return;
+            }
+            JsonObject entry = new JsonObject();
+            entry.add("baseline", merged.snapshot());
+            entry.add("document", result.document);
+            JsonObject accounts = new JsonObject();
+            JsonObject previousAccounts = accountsFor(selected);
+            if (previousAccounts != null) {
+                for (Map.Entry<String, JsonElement> previous : previousAccounts.entrySet()) {
+                    accounts.add(previous.getKey(), previous.getValue());
+                }
+            }
+            accounts.add(selected.accountId, entry);
+            JsonObject nextState = new JsonObject();
+            nextState.addProperty("device", selected.device);
+            nextState.addProperty("activeAccount", selected.accountId);
+            nextState.add("accounts", accounts);
+            boolean taskChanged = !DriveSync.equivalent(start.snapshot(), entry.get("baseline"));
+            boolean stateChanged = invalidSyncState || !DriveSync.equivalent(nextState, syncState);
+            if (taskChanged || stateChanged) {
+                run("正在保存同步结果…", "无法保存同步结果，请检查可用存储空间。", () -> save(merged, nextState),
+                    saved -> {
+                        if (taskChanged) data = saved;
+                        syncState = nextState;
+                        invalidSyncState = false;
+                        if (account == selected) conflicts = result.conflicts;
+                        else readConflictCount();
+                        publishSync(selected, drive, result);
+                    }, () -> {
+                        syncFailure = "无法保存同步结果，请检查可用存储空间。";
+                        finishSync(true);
+                    });
+            } else {
+                publishSync(selected, drive, result);
+            }
+        }
+
+        private void publishSync(SyncAccount selected, DriveSync drive, DriveSync.Result result) {
+            if (account != selected || accountSaving) {
+                syncRunning = false;
+                changed();
+                requestSync();
+                return;
+            }
+            if (!result.needsPublish) {
+                synced(selected);
+                return;
+            }
+            NETWORK.execute(() -> {
+                try {
+                    drive.publish(selected.device, result.document);
+                    MAIN.post(() -> synced(selected));
+                } catch (IOException | RuntimeException failure) {
+                    MAIN.post(() -> failSync(selected, failure));
+                }
+            });
+        }
+
+        private void synced(SyncAccount selected) {
+            if (account == selected) {
+                lastSync = System.currentTimeMillis();
+                context.getSharedPreferences("sync_history", Context.MODE_PRIVATE).edit()
+                    .putLong(selected.historyKey(), lastSync).apply();
+            }
+            finishSync(false);
+        }
+
+        private void failSync(SyncAccount selected, Exception failure) {
+            if (account == selected) {
+                syncFailure = failure instanceof DriveSync.ServerException ? failure.getMessage()
+                    : "同步未完成。请检查网络后重试，本机任务仍可使用。";
+            }
+            finishSync(true);
+        }
+
+        private void finishSync(boolean retry) {
+            syncRunning = false;
+            changed();
+            if (!syncRequested) finishBackground(retry);
+            pumpSync();
+        }
+
+        void change(Consumer<TaskData> change) {
+            if (data == null || operation != null || importCandidate != null) {
+                return;
+            }
+            TaskData current = data;
+            run("正在保存任务…", "无法保存任务。请检查可用存储空间后重试。", () -> {
+                TaskData next = current.copy();
+                change.accept(next);
+                return save(next, invalidSyncState ? null : syncState);
+            }, saved -> {
+                data = saved;
+                queueSync();
+            });
+        }
+
+        void receiveDocument(int request, Uri uri) {
+            pendingRequest = request;
+            pendingUri = uri;
+            dispatchDocument();
+        }
+
+        private void dispatchDocument() {
+            if (pendingUri == null || operation != null) {
+                return;
+            }
+            Uri uri = pendingUri;
+            int request = pendingRequest;
+            pendingUri = null;
+            if (request == IMPORT && importCandidate == null) {
+                boolean needsConfirmation = data == null || data.tasks.size() > 0;
+                run("正在读取任务备份…", "无法导入。请选择有效的任务备份 ZIP 或 tasks.json。", () -> {
+                    try (InputStream stream = context.getContentResolver().openInputStream(uri)) {
+                        if (stream == null) {
+                            throw new IOException("Document is unavailable");
+                        }
+                        return TaskData.read(stream);
+                    }
+                }, incoming -> {
+                    if (needsConfirmation) {
+                        importCandidate = incoming;
+                    } else {
+                        storeImport(incoming);
+                    }
+                });
+            } else if (request == EXPORT && data != null) {
+                TaskData snapshot = data;
+                run("正在导出任务备份…", "无法导出。请检查目标位置是否可写。", () -> {
+                    try (OutputStream stream = context.getContentResolver().openOutputStream(uri, "w")) {
+                        if (stream == null) {
+                            throw new IOException("Document is unavailable");
+                        }
+                        snapshot.write(stream);
+                    }
+                    return null;
+                }, ignored -> feedback = "任务备份已导出。");
+            } else if (request == EXPORT_CONFLICTS && conflictExport != null) {
+                JsonObject export = conflictExport;
+                conflictExport = null;
+                run("正在导出冲突版本…", "无法导出。请检查目标位置是否可写。", () -> {
+                    OutputStream stream = context.getContentResolver().openOutputStream(uri, "w");
+                    if (stream == null) throw new IOException("Document is unavailable");
+                    try (OutputStreamWriter writer = new OutputStreamWriter(stream, StandardCharsets.UTF_8)) {
+                        writer.write(export.toString());
+                    }
+                    return null;
+                }, ignored -> feedback = "冲突版本已导出。");
+            }
+        }
+
+        void cancelImport() {
+            importCandidate = null;
+            if (data == null) {
+                setFeedback(LOAD_FAILURE, true);
+            } else {
+                changed();
+            }
+            pumpSync();
+        }
+
+        void confirmImport() {
+            TaskData incoming = importCandidate;
+            importCandidate = null;
+            if (incoming != null) {
+                storeImport(incoming);
+            }
+        }
+
+        private void storeImport(TaskData incoming) {
+            run("正在保存导入的任务…", "无法保存导入的任务。请检查可用存储空间后重试。",
+                () -> save(incoming, invalidSyncState ? null : syncState), saved -> {
+                    data = saved;
+                    feedback = "任务已导入。";
+                    queueSync();
+                });
+        }
+
+        private TaskData save(TaskData next, JsonObject state) throws IOException {
+            FileOutputStream stream = storage.startWrite();
+            try {
+                next.writeStored(stream, state);
+                stream.getFD().sync();
+                storage.finishWrite(stream);
+            } catch (IOException | RuntimeException failure) {
+                storage.failWrite(stream);
+                throw failure;
+            }
+            File base = storage.getBaseFile();
+            if (!base.isFile() || new File(base.getPath() + ".new").exists()
+                || new File(base.getPath() + ".bak").exists()) {
+                throw new IOException("Task data was not committed");
+            }
+            return next;
+        }
+
+        private <T> void run(String progress, String failureMessage, Read<T> work, Consumer<T> done) {
+            run(progress, failureMessage, work, done, () -> {});
+        }
+
+        private <T> void run(String progress, String failureMessage, Read<T> work, Consumer<T> done,
+                             Runnable onFailure) {
+            operation = progress;
+            feedback = null;
+            error = false;
+            changed();
+            IO.execute(() -> {
+                try {
+                    T result = work.run();
+                    MAIN.post(() -> {
+                        operation = null;
+                        done.accept(result);
+                        changed();
+                        dispatchDocument();
+                        pumpSync();
+                    });
+                } catch (IOException | RuntimeException failure) {
+                    MAIN.post(() -> {
+                        operation = null;
+                        setFeedback(failureMessage, true);
+                        onFailure.run();
+                        dispatchDocument();
+                        pumpSync();
+                    });
+                }
+            });
+        }
+
+        void setFeedback(String message, boolean failed) {
+            feedback = message;
+            error = failed;
+            changed();
+        }
+
+        private void changed() {
+            if (owner != null) {
+                owner.render();
+            }
+        }
+    }
+}

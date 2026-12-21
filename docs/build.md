@@ -1,0 +1,54 @@
+# 从源码构建 PinDo
+
+以下命令从仓库根目录的 PowerShell 7 运行。源码包不带任务库、账号或发布签名。运行测试请使用临时目录和示例数据。
+
+## Windows
+
+在 Windows 10 或 11 上使用带 WPF 的 .NET Framework 4.8 环境。构建脚本使用系统的 64 位 .NET Framework C# 编译器和仓库内的多尺寸图标。
+
+```powershell
+.\测试\编译电脑版.ps1 -Output (Join-Path $PWD 'PinDo.exe')
+.\PinDo.exe
+```
+
+首次启动为一份空清单。程序会在旁边创建「桌面任务卡片数据」目录。已用过早期版本的机器可能会迁移已有数据。测试空白环境时，可运行 ` .\PinDo.exe --data "指定测试目录\tasks.json" `，应使用全新的可写目录，勿指向自己的任务库。
+
+如需重新生成图标，安装 Inkscape 后执行 ` .\测试\生成图标.ps1 -Inkscape '实际路径\inkscape.com' `。正常编译不需要这一步。
+
+## Android
+
+项目使用 Java 和原生 Android 界面。使用 JDK 17、Android SDK Platform 37、Build Tools 37、Gson 2.10。支持 Android 8.0 及以上。脚本从 SDK 的命令行工具目录查找 Gson，也可以指定 JAR。
+
+自行构建需要生成自己的签名，妥善备份并将密钥库放在仓库外。下面的密钥生成命令只需首次执行，按提示设置密钥库密码，密钥别名为 `deskcard`。已有自己的密钥时直接指定文件。
+
+```powershell
+$env:PINDO_KEYSTORE = Join-Path $HOME 'pindo-local.p12'
+& "$env:JAVA_HOME\bin\keytool.exe" -genkeypair -keystore $env:PINDO_KEYSTORE -storetype PKCS12 -alias deskcard -keyalg RSA -keysize 3072 -validity 10000
+```
+
+在当前终端安全提示中输入密码。命令完成后移除当前进程中的密码环境变量。
+
+```powershell
+$env:PINDO_STORE_PASS = Read-Host '密钥库密码' -MaskInput
+try {
+    .\安卓\构建.ps1 -BuildSdk $env:ANDROID_HOME -JavaDirectory $env:JAVA_HOME -GsonJar '实际路径\gson-2.10.jar'
+} finally {
+    Remove-Item Env:PINDO_STORE_PASS -ErrorAction SilentlyContinue
+}
+```
+
+构建产物在 `安卓\PinDo.apk`。自行签名的包无法覆盖安装不同签名的官方包。使用独立测试设备或先妥善备份。仓库不提供官方私钥。
+
+## 回归测试
+
+安装 Python 3，确保 JDK 17、Android SDK、Gson 和 .NET Framework 可用。多设备测试只访问本机模拟 WebDAV 服务。
+
+```powershell
+python -B .\测试\同步互操作.py --java $env:JAVA_HOME --gson '实际路径\gson-2.10.jar'
+$test = Join-Path $env:TEMP 'PinDo-SyncTests.exe'
+.\测试\编译电脑版.ps1 -Output $test -TestSource (Resolve-Path .\测试\WindowsSyncTests.cs).Path -EntryPoint WindowsSyncTests
+python -B .\测试\窗口同步验证.py $test
+.\测试\安卓启动\启动回归.ps1 -JavaHome $env:JAVA_HOME
+```
+
+最后一项使用 Robolectric 模拟 Android 13 和 15。首次运行会联网下载 Maven、Android 测试运行库和依赖。测试依赖无需随 Windows 和 Android 程序分发。

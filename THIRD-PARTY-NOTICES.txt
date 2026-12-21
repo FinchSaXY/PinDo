@@ -1,0 +1,9 @@
+PinDo for Android includes Gson 2.10 (com.google.code.gson:gson).
+Gson is copyright Google Inc. and the Gson authors.
+Project: https://github.com/google/gson
+License: Apache License, Version 2.0. The full text is in LICENSE-Apache-2.0.txt.
+
+PinDo source code is distributed under the MIT License in LICENSE.
+Gson retains its original license. Android SDK, Java, PowerShell, JUnit,
+Robolectric, Maven and Inkscape are development or runtime prerequisites
+where indicated and are not distributed as tools in this package.

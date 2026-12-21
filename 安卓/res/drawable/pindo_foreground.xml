@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="200" android:viewportHeight="200">
+    <!-- Center the 128-unit source artwork inside the adaptive icon safe area. -->
+    <group android:translateX="36" android:translateY="36">
+        <path android:pathData="M26,67 L51,92 L87,50"
+            android:strokeColor="#053049" android:strokeAlpha="0.16"
+            android:strokeWidth="18" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+        <path android:pathData="M26,65 L51,90 L87,48"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="18" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+        <group android:translateX="87" android:translateY="48" android:rotation="41">
+            <group android:translateX="1.5" android:translateY="2">
+                <path android:fillColor="#053049" android:fillAlpha="0.16"
+                    android:pathData="M-14,-22 H14 A6,6 0,0 1,14 -10 H11 L12,3 Q20,6 23,15 Q24.5,20 19,20 H-19 Q-24.5,20 -23,15 Q-20,6 -12,3 L-11,-10 H-14 A6,6 0,1 1,-14 -22Z"/>
+            </group>
+            <path android:pathData="M-14,-22 H14 A6,6 0,0 1,14 -10 H11 L12,3 Q20,6 23,15 Q24.5,20 19,20 H-19 Q-24.5,20 -23,15 Q-20,6 -12,3 L-11,-10 H-14 A6,6 0,1 1,-14 -22Z">
+                <aapt:attr name="android:fillColor">
+                    <gradient android:type="linear"
+                        android:startX="-9.4" android:startY="-22"
+                        android:endX="7.05" android:endY="20">
+                        <item android:offset="0" android:color="#FFED94"/>
+                        <item android:offset="0.36" android:color="#FFCE50"/>
+                        <item android:offset="1" android:color="#FF9D1A"/>
+                    </gradient>
+                </aapt:attr>
+            </path>
+            <path android:pathData="M-11,-10 H11 L11.6,-3 Z"
+                android:fillColor="#DA6700" android:fillAlpha="0.25"/>
+            <path android:pathData="M-15,-22 H14 Q19,-22 19.9,-17 Q18.6,-20 14,-20 H-14 Q-18.3,-20 -20,-16 Q-20,-21 -15,-22Z"
+                android:fillColor="#FFF6C8" android:fillAlpha="0.55"/>
+        </group>
+    </group>
+</vector>
