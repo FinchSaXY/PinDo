@@ -84,7 +84,10 @@ final class TaskBoard extends BoardViews {
         heading.addView(date,margins(WRAP,WRAP,0,0,3,0,0));
         heading.setOnClickListener(v -> rename());
         header.addView(heading,flex());
-        background = pill("背景",12,GREEN,0xffc4e6e1,33,7,true);
+        background = pill("Pin",12,GREEN,0xffc4e6e1,33,7,true);
+        background.setMinWidth(dp(38));
+        background.setContentDescription("Pin，看板背景颜色与电脑透明度");
+        background.setTooltipText("设置看板颜色和电脑背景透明度");
         background.setOnClickListener(v -> appearance());
         settings = pill("设置",12,GREEN,PAPER,33,7,true);
         settings.setOnClickListener(this::settingsMenu);

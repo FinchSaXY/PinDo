@@ -399,12 +399,13 @@ namespace DeskCard
             };
             RefreshPinAppearance();
             Place(header, pinButton, 2);
-            backgroundButton = Button(Text("背景", 11, colors.Accent, FontWeights.SemiBold), "背景模式",
+            backgroundButton = Button(Text(BackgroundButtonLabel, 11, colors.Accent, FontWeights.SemiBold), BackgroundButtonLabel + "，背景模式",
                 colors.BackgroundButton, Hover, 7);
             backgroundButton.Height = 27;
+            backgroundButton.MinWidth = 38;
             backgroundButton.Padding = new Thickness(8, 0, 8, 0);
             backgroundButton.Margin = new Thickness(3, 0, 3, 0);
-            backgroundButton.ToolTip = "背景模式 · 鼠标可穿过卡片，开启置顶时留在上层";
+            backgroundButton.ToolTip = "让鼠标穿过卡片，双击「" + BackgroundButtonLabel + "」恢复操作。置顶请点左侧图钉。";
             backgroundButton.Click += delegate { ToggleBackgroundMode(); };
             Place(header, backgroundButton, 3);
             var settingsButton = Button(Text("设置", 11, colors.Accent, FontWeights.SemiBold),

@@ -13,6 +13,8 @@ namespace DeskCard
 {
     internal sealed partial class TaskCardWindow
     {
+        private const string BackgroundButtonLabel = "Pin";
+        private const string RestorePinHint = "双击「" + BackgroundButtonLabel + "」";
         private const int ExtendedStyle = -20;
         private const int ExtendedTopmost = 0x00000008;
         private const int ExtendedToolWindow = 0x00000080;
@@ -61,7 +63,7 @@ namespace DeskCard
             get
             {
                 if (hiddenRecoveryAnchor != null)
-                    return backgroundHotKeyRegistered ? "双击「背景」恢复 · Ctrl+Alt+B" : "双击「背景」或重开程序恢复";
+                    return RestorePinHint + (backgroundHotKeyRegistered ? "恢复 · Ctrl+Alt+B" : "或重开程序恢复");
                 return backgroundHotKeyRegistered ? "Ctrl+Alt+B 或重开程序恢复" : "重新打开程序可恢复操作";
             }
         }
@@ -218,7 +220,7 @@ namespace DeskCard
 
         private void CreateRecoveryButton(Int32Rect bounds)
         {
-            var options = new HwndSourceParameters("背景恢复", bounds.Width, bounds.Height)
+            var options = new HwndSourceParameters(BackgroundButtonLabel + " 恢复", bounds.Width, bounds.Height)
             {
                 PositionX = bounds.X,
                 PositionY = bounds.Y,
@@ -233,7 +235,7 @@ namespace DeskCard
             recoveryButtonSource = new HwndSource(options);
             var label = new TextBlock
             {
-                Text = "背景",
+                Text = BackgroundButtonLabel,
                 FontFamily = FontFamily,
                 FontSize = 11,
                 FontWeight = FontWeights.SemiBold,
@@ -241,7 +243,7 @@ namespace DeskCard
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            AutomationProperties.SetName(label, "双击背景恢复操作");
+            AutomationProperties.SetName(label, RestorePinHint + "恢复操作");
             recoveryButtonSource.RootVisual = new Border
             {
                 Child = label,
@@ -253,8 +255,8 @@ namespace DeskCard
                 ToolTip = new ToolTip
                 {
                     Content = backgroundHotKeyRegistered
-                        ? "双击「背景」或按 Ctrl+Alt+B 恢复。也可重新打开程序。"
-                        : "双击「背景」或重新打开程序恢复。",
+                        ? RestorePinHint + "或按 Ctrl+Alt+B 恢复。也可重新打开程序。"
+                        : RestorePinHint + "或重新打开程序恢复。",
                     IsHitTestVisible = false
                 }
             };

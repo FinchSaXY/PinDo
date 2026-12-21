@@ -6,13 +6,13 @@ PinDo 可以在本机识别通知、提醒会议、跟踪子任务进度。第�
 
 ## 选对下载文件
 
-- **Windows**　下载 [Windows 压缩包](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.0/PinDo-v0.5.0-Windows.zip)，右键选「全部解压」，放到自己能写入的固定文件夹。进入解压后的「划词预览版」文件夹，双击 `PinDo-Preview.exe`。建议使用 Windows 10 或 11，需要 .NET Framework 4.8。请保留程序旁的 `PinDo-Preview-Data` 文件夹。
-- **Android**　用 Android 8.0 或更高版本的手机打开[安卓安装包](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.0/PinDo-v0.5.0-Android.apk)，下载后在「下载」中点 APK 安装。手机上的看板在应用内打开，当前版本没有桌面小组件。
+- **Windows**　下载 [Windows 压缩包](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.1/PinDo-v0.5.1-Windows.zip)，右键选「全部解压」，放到自己能写入的固定文件夹。进入解压后的「划词预览版」文件夹，双击 `PinDo-Preview.exe`。建议使用 Windows 10 或 11，需要 .NET Framework 4.8。请保留程序旁的 `PinDo-Preview-Data` 文件夹。
+- **Android**　用 Android 8.0 或更高版本的手机打开[安卓 0.5.0 安装包](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.0/PinDo-v0.5.0-Android.apk)，下载后在「下载」中点 APK 安装。手机上的看板在应用内打开，当前版本没有桌面小组件。
 
-发布页里的 `Source code` 是给开发者的源码。Windows 版未做 Authenticode 签名。可在下载目录打开 PowerShell，运行下面的命令，把对应文件的 SHA-256 与[发布页校验值](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.0/SHA256SUMS.txt)逐字比对，大小写不影响结果。若不一致，请勿使用。
+发布页里的 `Source code` 是给开发者的源码。Windows 版未做 Authenticode 签名。可在下载目录打开 PowerShell，运行下面的命令，把对应文件的 SHA-256 与对应版本的校验值逐字比对。见 [Windows 0.5.1 校验值](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.1/SHA256SUMS.txt)和[安卓 0.5.0 校验值](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.0/SHA256SUMS.txt)，大小写不影响结果。若不一致，请勿使用。
 
 ```powershell
-Get-FileHash .\PinDo-v0.5.0-* -Algorithm SHA256
+Get-FileHash .\PinDo-v*-* -Algorithm SHA256
 ```
 
 ## 第一条通知怎么加
@@ -34,13 +34,13 @@ Get-FileHash .\PinDo-v0.5.0-* -Algorithm SHA256
 | 快速记一件事 | 先点「今天」再添加主任务，会自动填好今天的日期。先点「紧急」再添加，会预选紧急优先级。Windows 看板展开且有焦点时可按 `Ctrl+N`。 |
 | 查看等别人回复的事 | 点任务右侧的状态切到「等待」，再点顶部「等待」集中查看。安卓长按右侧状态可以直接选。 |
 | 同时看两个分类 | 电脑双击「工作」固定，手机长按「工作」固定，再点「科研」。点分类栏的「全部」能看所有分类，原来的固定仍保留。再双击或长按可取消固定。 |
-| 换名字和颜色 | 点看板名称改名。分类和状态的名称、颜色可以在「设置」里调整。安卓点「背景」还可以调整电脑的背景透明度。 |
+| 换名字和颜色 | 点看板名称改名。分类和状态的名称、颜色可以在「设置」里调整。安卓点「背景」（0.5.1 源码中叫「Pin」）还可以调整电脑的背景透明度。 |
 | 快速补一个步骤 | 点标题进入编辑，再点「添加子任务」。安卓也可以点任务右下角的「•••」添加。 |
-| 留下交付记录 | 点任务标题，在「完成备注」里写下结果。电脑上可以把截图用 `Ctrl+V` 粘到这里。任务完成后到「已完成」回看。 |
+| 留下交付记录 | 点任务标题，在「完成备注」里写下结果。电脑上可以把截图用 `Ctrl+V` 粘到这里。使用 [AI 自动整理](automation.md#回看每天的进度)时，进度小结也会按日期留在这里，任务进行中就能看。 |
 
 ### 让清单留在桌面，又不挡鼠标
 
-在 Windows 点顶部图钉置顶，再点「背景」。卡片会进入背景模式，鼠标能点到下面的窗口。需要编辑时，**双击卡片上的「背景」**。如果底部提示有 `Ctrl+Alt+B`，也可以用它恢复。找不到卡片时，单击系统托盘里的 PinDo 图标，或重新打开程序。
+在 Windows 点顶部图钉置顶，再点「Pin」。卡片会进入背景模式，鼠标能点到下面的窗口。需要编辑时，**双击卡片上的「Pin」**。如果底部提示有 `Ctrl+Alt+B`，也可以用它恢复。找不到卡片时，单击系统托盘里的 PinDo 图标，或重新打开程序。
 
 ### 刚才的任务怎么找不到了？
 
@@ -48,8 +48,8 @@ Get-FileHash .\PinDo-v0.5.0-* -Algorithm SHA256
 
 ## 备份和升级
 
-1. **从 Windows 0.4.1 升级。** 右击托盘图标，点「关闭程序」，备份旧程序旁的「桌面任务卡片数据」整个文件夹。把 0.5.0 解压到新的固定目录，运行 `PinDo-Preview.exe`。按提示「备份并导入」，或进「设置 → 备份与迁移」，选择旧版 `PinDo.exe` 或备份中的 `tasks.json`。核对路径和条数后导入。旧清单保留，新版已有清单不会被直接覆盖。
-2. **已经用过 0.5 预览版。** 先用「设置 → 备份与迁移 → 立即备份」。退出后覆盖原程序文件，保留原位置的 `PinDo-Preview-Data`。升级后只用新版，避免同时运行两套程序。
+1. **从 Windows 0.4.1 升级。** 右击托盘图标，点「关闭程序」，备份旧程序旁的「桌面任务卡片数据」整个文件夹。把 0.5.1 解压到新的固定目录，运行 `PinDo-Preview.exe`。按提示「备份并导入」，或进「设置 → 备份与迁移」，选择旧版 `PinDo.exe` 或备份中的 `tasks.json`。核对路径和条数后导入。旧清单保留，新版已有清单不会被直接覆盖。
+2. **从 Windows 0.5.0 或同系列预览版升级。** 先用「设置 → 备份与迁移 → 立即备份」。退出后覆盖原程序文件，保留原位置的 `PinDo-Preview-Data`。升级后只用新版，避免同时运行两套程序。
 3. **手机覆盖安装。** 先在「设置 → 导出备份」保存一份备份。安装新版 APK，无需卸载。若提示签名不一致，请先确认来源，避免卸载造成数据丢失。
 4. **核对同步。** 从其他目录导入任务时，账号、应用密码和同步进度不会跟着搬过来。要继续同步，请进「设置 → 坚果云同步」重新连接，等电脑显示「已同步到坚果云」，再在手机点「同步 → 立即同步」。先让所有设备升级再同步，以免旧版编辑时漏掉新字段。
 

@@ -138,6 +138,8 @@ namespace DeskCard
 
         private void UiChecks()
         {
+            AssertCheck(((TextBlock)backgroundButton.Content).Text == "Pin", "Pin button label");
+            AssertCheck(AutomationProperties.GetName(backgroundButton).Contains("Pin"), "accessible Pin name");
             AssertCheck(mousePacket != IntPtr.Zero && captureSource != null, "raw registration");
             AssertCheck(!dragTimer.IsEnabled && !captureButton.IsOpen, "no prompt or capture on drag alone");
             SwitchSelectionMouse();
