@@ -1,3 +1,5 @@
+> **历史版本**　以下说明和安装包仅对应当时的版本。[下载最新版 Windows 和安卓，查看最新校验值](https://github.com/FinchSaXY/PinDo/releases/latest)
+
 **[下载 Windows 版（ZIP）](https://github.com/FinchSaXY/PinDo/releases/download/v0.4.1/PinDo-v0.4.1-Windows.zip)　·　[下载安卓版（APK）](https://github.com/FinchSaXY/PinDo/releases/download/v0.4.1/PinDo-v0.4.1-Android.apk)　·　[图文入门](https://github.com/FinchSaXY/PinDo/blob/main/docs/getting-started.md)**
 
 PinDo 把待办钉在 Windows 桌面上。边写文档边看清单，打开「背景」后，鼠标还能点到卡片下面的文字。出门可以在安卓手机上接着勾。离线可用，无需注册 PinDo 账号，也不用配置大模型或 API 密钥。

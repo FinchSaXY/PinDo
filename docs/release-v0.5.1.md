@@ -1,3 +1,5 @@
+> **历史版本**　以下说明和安装包仅对应当时的版本。[下载最新版 Windows 和安卓，查看最新校验值](https://github.com/FinchSaXY/PinDo/releases/latest)
+
 # PinDo v0.5.1 · Windows 和安卓看板都换上了「Pin」
 
 两端看板顶部的「背景」都改名为 **Pin**。在安卓点它可以换看板颜色、调整电脑背景透明度。在 Windows 单击后，清单留在桌面，鼠标可以直接操作下面的窗口。**双击 Pin 恢复操作。** 左侧图钉仍负责置顶。

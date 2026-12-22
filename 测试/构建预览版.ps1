@@ -3,7 +3,10 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $name = '划词预览版'
 $live = Join-Path $root $name
-$zip = Join-Path $root 'PinDo-v0.5.3-Windows.zip'
+if ($Package -or $Update) {
+    $version = & (Join-Path $PSScriptRoot '同步发布版本.ps1')
+    $zip = Join-Path $root "PinDo-v$version-Windows.zip"
+}
 $checks = Join-Path $root 'build/checks-current'
 [void][System.IO.Directory]::CreateDirectory($checks)
 $program = Join-Path $live 'PinDo-Preview.exe'

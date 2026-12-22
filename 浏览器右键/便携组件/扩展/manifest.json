@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "添加到 PinDo",
-  "version": "0.5.0",
+  "version": "0.5.3",
   "description": "选中网页文字，右击发送至本机 PinDo，确认后再保存。",
   "icons": { "96": "PinDo.png" },
   "permissions": ["contextMenus", "nativeMessaging"],

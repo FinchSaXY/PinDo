@@ -8,6 +8,9 @@
 )
 
 $ErrorActionPreference = 'Stop'
+if ($PreviousApk) {
+    $null = & (Join-Path $PSScriptRoot '../测试/同步发布版本.ps1')
+}
 $androidInstall = Join-Path ${env:ProgramFiles(x86)} 'Android'
 if (-not $AndroidSdk) {
     $AndroidSdk = $env:ANDROID_SDK_ROOT

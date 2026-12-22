@@ -1,3 +1,5 @@
+> **历史版本**　以下说明和安装包仅对应当时的版本。[下载最新版 Windows 和安卓，查看最新校验值](https://github.com/FinchSaXY/PinDo/releases/latest)
+
 # PinDo v0.5.2 · Windows 右键添加按钮避让原菜单
 
 修复了右键菜单向上展开时，「＋ 添加到 PinDo」可能挡住菜单项的问题。**选中文字，右击，再点一次添加**，操作和以前一样。

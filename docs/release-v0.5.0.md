@@ -1,3 +1,5 @@
+> **历史版本**　以下说明和安装包仅对应当时的版本。[下载最新版 Windows 和安卓，查看最新校验值](https://github.com/FinchSaXY/PinDo/releases/latest)
+
 # PinDo v0.5.0 · 从通知添加任务
 
 **把群通知变成桌面待办，时间、地点不用再抄一遍。**

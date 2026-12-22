@@ -41,6 +41,12 @@ try {
 
 构建产物在 `安卓\PinDo-v0.5.3.apk`。自行签名的包无法覆盖安装不同签名的官方包。使用独立测试设备或先妥善备份。仓库不提供官方私钥。
 
+## 同步发布版本
+
+两端统一发版时，在 `安卓/AndroidManifest.xml` 设置本次 `versionName` 并递增 `versionCode`。运行 `测试/同步发布版本.ps1 -Write`，同步 Windows 版本、首页下载区、安卓说明、入门教程、便携包说明和浏览器扩展。检查差异后，在 `docs` 下新建本次版本的发布说明，文件名沿用 `release-v版本号.md`，列出本次 ZIP、APK 和 SHA256SUMS.txt 的下载链接。保留旧版发布记录及其原始文件名。
+
+运行 `测试/同步发布版本.ps1 -Release` 核对本次发布说明及当前文档。Windows 打包、更新本机程序和安卓指定 `-PreviousApk` 构建时也会自动检查当前文档。发布后，核对仓库简介、首页、[最新发布](https://github.com/FinchSaXY/PinDo/releases/latest)和实际下载文件的版本与校验值，给上一版加上通往最新版的链接。
+
 ## 回归测试
 
 安装 Python 3，确保 JDK 17、Android SDK、Gson 和 .NET Framework 可用。多设备测试只访问本机模拟 WebDAV 服务。
