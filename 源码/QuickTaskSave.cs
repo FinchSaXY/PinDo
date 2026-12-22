@@ -42,8 +42,12 @@ namespace DeskCard
                 ShowCaptureResult("没有添加", "选中文字包含无法处理的字符。", null);
                 return;
             }
-            var category = SuggestCategory(item.SourceText, categorySelection.PreferredId, categoryColors);
-            TaskOrdering.ApplyCategory(item, categoryColors.Resolve(TaskCategory.Work, category));
+            string origin;
+            var id = CaptureCategory(item, items, categorySelection, categoryColors, out origin);
+            var category = categoryColors.Resolve(TaskCategory.Work, id);
+            TaskOrdering.ApplyCategory(item, category);
+            item.CategoryFeedback = origin == CategorySelection.ManualOrigin
+                ? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() : -1;
             item.State = WorkState.Doing;
             item.CreatedDate = now.Date;
             // An undated clock cannot be saved in the editor. Keep it in the
@@ -65,6 +69,7 @@ namespace DeskCard
             if (!String.IsNullOrWhiteSpace(item.Location))
                 when = String.IsNullOrWhiteSpace(when) ? item.Location : when + "\n" + item.Location;
             string detail = String.IsNullOrEmpty(warning) ? when : (when + "  " + warning).Trim();
+            detail = origin + " · " + category.Name + (detail.Length == 0 ? "" : "\n" + detail);
             ShowCaptureResult("已添加  " + item.Title, detail, item.Id);
         }
 

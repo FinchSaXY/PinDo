@@ -83,6 +83,37 @@ ACTIONS = {
 核对DOI 更新Zotero条目 查找arXiv预印本 重跑仿真 校验公式推导 取实验器材
 """
 }
+# Short lists and reminders often name only an object. Train nouns on their
+# own so that a different verb (带/拿/买/找) does not hide the useful signal.
+SHORT_TASKS = {
+    'work': """
+合同 发票 工牌 工卡 公章 报销单 工单 客户 报价单 采购单
+周报 月报 日报 考勤 打卡 请假 出差 例会 晨会 部门会议
+会议纪要 会议记录 会议室 会议材料 参会名单 盖章 财务 工资表 排班表 审批
+招标 投标 招聘 面试 入职 离职 对账 报表 供应商 销售额
+上班 下班打卡 工位 办公用品 对公账户 业务审批 发货单 报价表 值班 绩效
+排期 客服 出差申请 验收单 项目申报 商务接待 工资单 劳动合同 汇报材料 工作证
+带报表 带工牌 带公章 带报销单 带会议材料 拿工作证
+""",
+    'personal': """
+麦片 燕麦 牛奶 酸奶 面包 早餐 鸡蛋 水果 咖啡 豆浆
+饭盒 水杯 水壶 保温杯 雨伞 带伞 口罩 纸巾 眼镜 钥匙
+带药 吃药 买药 喝水 吃饭 买菜 做饭 晚饭 午饭 零食
+洗碗 晒衣服 收衣服 倒垃圾 取快递 寄快递 买菜做饭 遛狗 喂猫 铲屎
+牙刷 牙膏 毛巾 洗发水 洗衣液 护肤品 换洗衣物 充电宝 身份证 驾照
+接娃 接孩子 体检 复诊 挂号 看牙 理发 健身 跑步 回家
+带午饭 带水杯 带钥匙 拿饭盒 拿雨伞 拿眼镜
+""",
+    'research': """
+论文 文献 参考文献 期刊 审稿 投稿 返修 组会 导师 课题
+实验 实验室 实验样本 样本量 实验数据 实验记录 实验器材 试剂 试管 实验报告
+开题 答辩 毕业论文 学位论文 研究计划 研究方法 研究假设 研究综述 文献综述 科研
+访谈 问卷 引文 语料库 学术海报 预印本 通讯作者 审稿意见 匿名评审 学术会议
+数据集 训练集 测试集 消融实验 对照组 回归分析 统计分析 显著性 效应量 误差线
+文献检索 文献笔记 研究设计 抽样 访谈提纲 开题报告 论文初稿 实证研究 调研问卷 研究数据
+带实验记录 带试剂 带论文初稿 拿实验器材 拿试管 拿访谈提纲
+"""
+}
 FRAMES = (
     '{}', '记得{}', '今天下午{}。', '下周二之前{}，辛苦啦', '明早九点{}吧',
     '有空的话麻烦你{}，不急', '提醒我后天{}', '请先{}，晚上给我回话',
@@ -93,7 +124,7 @@ FRAMES = (
 
 
 def samples():
-    fragments = [ACTIONS[key].split() for key in LABELS]
+    fragments = [(ACTIONS[key] + SHORT_TASKS[key]).split() for key in LABELS]
     assert len({len(f) for f in fragments}) == 1
     assert len(set(sum(fragments, []))) == sum(map(len, fragments))
     return [(pattern.format(action), k) for k, frag in enumerate(fragments)
@@ -143,9 +174,12 @@ def train(rows, official):
     raw = [(grams(msg), label) for msg, label in rows] + public * PUBLIC_WEIGHT
     for features, label in raw:
         counts[label].update(features)
-    # Ignore frame fragments shared across classes and rare cross-boundary grams.
+    # A frame and an action can produce spurious features ("记得" + "带…").
+    # Only admit grams also seen inside an action or a public training example.
+    action_grams = {g for group in (ACTIONS, SHORT_TASKS) for text in group.values()
+                    for action in text.split() for g in grams(action)}
     vocab = []
-    for word in sorted(set().union(*counts)):
+    for word in sorted(action_grams | public_grams):
         freq = [c[word] for c in counts]
         minimum = len(FRAMES) * (2 if len(word) == 1 else 1)
         if word in public_grams and len(word) >= 2:
@@ -243,17 +277,29 @@ def public_report(records, model):
 def report(rows, model, packed, results, records):
     digest = hashlib.sha256(packed).hexdigest()
     lines = [
-        '# PinDo 0.5.0 中文任务分类模型', '',
-        '这个小模型只为新任务建议工作、个人或科研分类。名称、日期、时刻、地点由另一个[通知字段模型](字段提取报告.md)提取，程序在本地校验时间，识别联系人和优先级。'
-        '分类结果供确认，不能表示发送人意图。只在本机运行，无需在线服务。', '',
+        '# PinDo 中文任务分类模型', '',
+        '从文字添加时，先采用你在看板上明确选中的分类。没有手选时，程序用当前看板做个性化推荐，支持自定义分类。'
+        '线索不足时，再用内置小模型推荐工作、个人或科研。都无法确定时，界面会标明沿用的默认选项。'
+        '名称、日期、时刻、地点由[通知字段模型](字段提取报告.md)和本机规则处理。', '',
+        '## 个性化建议', '',
+        '把「带麦片」改到自建的「早餐」并保存。回到「全部」后，输入「明早买麦片」，两个标题去掉时间和常见动作后都留下「麦片」，可以直接复用这个选择。'
+        '没有样例时，标题中明确出现的自定义分类名也可以提供线索。', '',
+        '- 每次只参考当前看板里仍存在的主任务，包括已经完成的任务。只用标题、分类和选择记录做匹配。自动推荐和未手选的默认分类不作为新的训练样例。'
+        '旧任务权重较低，旧版从文字创建且落入「工作」的任务无法区分默认值与手选，因此跳过。手动修改分类并保存后即可使用。',
+        '- 同一规范化标题只计一次，最近一次明确手选优先。再检查自定义分类名和旧任务的完整匹配。相似标题按相邻两字的 Dice 系数打分，排除常见套话和纯数字组合。'
+        '每类取最高分，加上第二个不同标题得分的 20%。得分至少 0.60 且领先至少 0.12 时才推荐。完全没有共同线索的新词仍可能认不出。',
+        '- 历史匹配在本机完成，不生成额外的任务副本或个人模型文件。分类改名后仍按 ID 关联。删除任务或分类后，不再使用这些样例。'
+        '开启看板同步时，分类选择标记随任务同步。未开启同步的看板彼此独立。', '',
+        '## 内置分类模型', '',
         '`real-personal.json` 的「个人」指生活办事类别，11 条示例来自政府网站、铁路 12306 和高校图书馆等公开资料，'
         '配有人工改写的任务。第三方材料的短摘保留了出处，项目的 MIT 许可不涵盖这些原文。再利用时请核对各来源的使用条款。', '',
-        '## 如何复现', '',
+        '### 如何复现', '',
         '在本目录运行 `python train.py` 重新训练并生成 C# 源码和本报告。'
         '运行 `python train.py --check` 重新计算并比对结果，不覆盖文件。'
         'Windows 可加 `--verify-dotnet` 编译并核对两端预测。使用 Python 3.10 以上标准库，'
-        '验证 C# 时需要 .NET Framework 4.8。', '',
-        f'- 训练数据包括下面的公开材料，以及 {len(rows)//len(FRAMES)} 个手写虚构动作与 {len(FRAMES)} 种句式组成的 {len(rows):,} 条合成短消息，每类 {len(rows)//3:,} 条。未读取用户消息、任务或剪贴板。',
+        '验证 C# 时需要 .NET Framework 4.8。重新训练后运行 `../安卓/ExportNoticeWeights.ps1` 同步安卓权重，构建 APK 时也会自动同步。', '',
+        f'- 训练数据包括下面的公开材料，以及 {len(rows)//len(FRAMES)} 个手写动作或短语与 {len(FRAMES)} 种句式组成的 {len(rows):,} 条合成短消息，每类 {len(rows)//3:,} 条。程序不会读取个人清单或剪贴板进行训练。',
+        '- 例如「带麦片」和「买麦片」都有「麦片」这个特征。只在句式与动作拼接后出现的片段不入词表。每个命中的片段只计一次，将它对三个类别的权重分别相加，再用 softmax 算出分值。短语覆盖有限，不能从「带」推断出任意物品的用途。',
         f'- 字符一至三元组，三分类逻辑回归。训练 10 轮，随机种子 {SEED}，保留 {len(model):,} 个特征。每个系数乘 {SCALE} 后量化为 16 位有符号整数。',
         f'- 内嵌权重及词表共 {len(packed):,} 字节，SHA-256 为 `{digest}`。',
         f'- 没有匹配的二元或三元组，或最高 softmax 分值低于 {CUTOFF} 时放弃推荐。分值未经概率校准。', '',

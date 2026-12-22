@@ -1235,7 +1235,7 @@ namespace DeskCard
             {
                 bool fixedCategory = chip.Id != null && categorySelection.IsPinned(chip.Id);
                 bool selected = chip.Id == null ? categorySelection.ShowAll :
-                    fixedCategory || (!categorySelection.ShowAll && categorySelection.TemporaryId == chip.Id);
+                    fixedCategory || (!categorySelection.ShowAll && categorySelection.Includes(chip.Id));
                 chip.Button.Background = selected ? colors.CategorySelection : Clear;
                 if (chip.Pin != null)
                     chip.Pin.Visibility = fixedCategory ? Visibility.Visible : Visibility.Hidden;
@@ -1587,12 +1587,11 @@ namespace DeskCard
         private void Edit(TaskItem item, TaskItem parent, TaskItem draft = null, string warning = null)
         {
             string preferred = categorySelection.PreferredId;
-            bool suggested = false;
+            string categoryOrigin = item == null && parent == null && categorySelection.TemporaryId != null
+                ? CategorySelection.ManualOrigin : null;
             if (draft != null && item == null && parent == null)
             {
-                bool manual = !String.IsNullOrEmpty(preferred);
-                preferred = SuggestCategory(draft.SourceText, preferred, categoryColors);
-                suggested = !manual && preferred != null;
+                preferred = CaptureCategory(draft, items, categorySelection, categoryColors, out categoryOrigin);
             }
             if (item == null && parent == null && categoryColors.Options().Count == 0)
             {
@@ -1600,6 +1599,7 @@ namespace DeskCard
                 if (addedCategory == null)
                     return;
                 preferred = addedCategory.Item2;
+                categoryOrigin = CategorySelection.ManualOrigin;
             }
 
             CategoryDefinition initialCategory = parent != null ? CategoryOf(parent) :
@@ -1607,7 +1607,7 @@ namespace DeskCard
             var editor = new TaskEditor(this, item, parent != null,
                 draft != null ? draft.DueDate : filter == ViewFilter.Today ? today : (DateTime?)null,
                 draft != null ? draft.Priority : filter == ViewFilter.Urgent ? Priority.Urgent : Priority.Normal,
-                initialCategory.BaseCategory, categoryColors, statuses, initialCategory.Id, AddCategory, draft, warning, suggested);
+                initialCategory.BaseCategory, categoryColors, statuses, initialCategory.Id, AddCategory, draft, warning, categoryOrigin);
             if (editor.ShowDialog() != true)
                 return;
 
@@ -1642,7 +1642,7 @@ namespace DeskCard
             {
                 var added = parent ?? edited;
                 if (!InCategory(added))
-                    categorySelection.Select(CategoryOf(added).Id);
+                    categorySelection.Reveal(CategoryOf(added).Id);
                 if (!Matches(added, filter, filterStatusId))
                     SelectFilter(ViewFilter.All);
             }

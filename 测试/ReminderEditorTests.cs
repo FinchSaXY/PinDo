@@ -50,10 +50,11 @@ namespace DeskCard
         }
 
         private static TaskItem Edit(TaskItem item, TaskItem draft, bool child, Action<TaskEditor, CheckBox> act,
-            bool cancel = false)
+            bool cancel = false, string categoryOrigin = null,
+            Func<Window, Tuple<CategoryColorProfile, string>> addCategory = null)
         {
             var editor = new TaskEditor(null, item, child, draft == null ? DateTime.Today.AddDays(1) : draft.DueDate,
-                Priority.Normal, TaskCategory.Work, null, null, null, null, draft)
+                Priority.Normal, TaskCategory.Work, null, null, null, addCategory, draft, null, categoryOrigin)
                 { ShowActivated = false, Opacity = 0 };
             var toggle = FindReminder(editor);
             Check(editor.clockInput != null && toggle != null, "Missing time or reminder in " + editor.Title);
@@ -73,6 +74,55 @@ namespace DeskCard
             if (failure != null) throw failure;
             Check(saved == !cancel, "Save or cancel " + editor.Title);
             return editor.Result;
+        }
+
+        private static void CheckCategoryFeedback()
+        {
+            var path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "feedback-fixture");
+            var store = new TaskStore(Path.Combine(path, "tasks.json"), path);
+            var choices = new CategoryColorProfile();
+            var statuses = new StatusProfile();
+            var fresh = Edit(null, null, false, (e, toggle) => e.titleInput.Text = "带麦片");
+            var data = store.CaptureSyncSnapshot(new List<TaskItem> { fresh }, choices, statuses);
+            Check(data.Contains("\"CategoryFeedback\":-1"), "default work is not an explicit choice");
+            var suggested = Edit(null, fresh, false, (e, toggle) => { }, categoryOrigin: "个性化建议");
+            Check(suggested.CategoryFeedback == -1, "an accepted suggestion cannot teach itself");
+            var start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var selected = Edit(null, fresh, false, (e, toggle) => { }, categoryOrigin: "手动选择");
+            Check(selected.CategoryFeedback >= start, "explicit board selection");
+            var corrected = Edit(fresh, null, false, (e, toggle) =>
+                e.categoryOptions[e.categoryChoices.FindIndex(c => c.Id == "personal")].IsChecked = true);
+            Check(corrected.Category == TaskCategory.Personal && corrected.CategoryFeedback >= start &&
+                corrected.CategoryFeedback <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), "manual category correction");
+            corrected.CategoryFeedback = 1700000000000L;
+            var renamed = Edit(corrected, null, false, (e, toggle) => e.titleInput.Text = "带燕麦片");
+            Check(renamed.CategoryFeedback == 1700000000000L, "title edit must preserve the feedback timestamp");
+            var legacy = Edit(new TaskItem { Title = "旧任务" }, null, false, (e, toggle) => e.priorityOptions[1].IsChecked = true);
+            Check(legacy.CategoryFeedback == 0 &&
+                !store.CaptureSyncSnapshot(new List<TaskItem> { legacy }, choices, statuses).Contains("CategoryFeedback"),
+                "legacy feedback stays absent");
+            var child = Edit(null, null, true, (e, toggle) => e.titleInput.Text = "子任务");
+            Check(child.CategoryFeedback == -1, "inherited categories are not votes");
+            var custom = Edit(null, fresh, false, (e, toggle) => e.AddCategory(e, new RoutedEventArgs()),
+                addCategory: owner => Tuple.Create(choices, choices.Add("自用", "#ABCDEF").Id));
+            Check(custom.CategoryId != null && custom.CategoryFeedback >= start, "adding and applying a custom category");
+            var chosen = Edit(null, fresh, false, (e, toggle) =>
+            {
+                e.AddCategory(e, new RoutedEventArgs());
+                e.categoryPicker.SelectedIndex = e.categoryChoices.FindIndex(c => c.Id == "research");
+            }, addCategory: owner => Tuple.Create(choices, choices.Add("新项目", "#ACBDEF").Id));
+            Check(chosen.Category == TaskCategory.Research && chosen.CategoryFeedback >= start,
+                "the final picker selection determines the feedback");
+            var synced = store.CaptureSyncSnapshot(new List<TaskItem> { renamed, suggested }, choices, statuses);
+            var copy = store.ParseSyncSnapshot(synced, choices).Items;
+            Check(copy[0].CategoryFeedback == renamed.CategoryFeedback && copy[1].CategoryFeedback == -1,
+                "timestamp and automatic marker survive sync");
+            choices.Remove("personal");
+            var removed = store.CaptureSyncSnapshot(copy, choices, statuses);
+            var recovered = store.ParseSyncSnapshot(removed, choices).Items[0];
+            Check(recovered.Category == TaskCategory.Work && recovered.CategoryFeedback == -1,
+                "sync fallback after category removal is not a correction");
+            Console.WriteLine("PASS category feedback for new, edited, inherited, custom, legacy and synchronized tasks");
         }
 
         private static void CheckLocationSync(TaskItem root, TaskItem step)
@@ -182,6 +232,7 @@ namespace DeskCard
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             try
             {
+                CheckCategoryFeedback();
                 CheckReparse();
                 var manual = Edit(null, null, false, (e, toggle) =>
                 {

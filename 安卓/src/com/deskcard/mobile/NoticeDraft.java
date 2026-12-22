@@ -5,6 +5,15 @@ import com.google.gson.JsonObject;
 
 /** Windows-compatible optional fields. Preserve untouched legacy extension data. */
 final class NoticeDraft {
+    final CardDraft draft;
+    final NoticeParser.Result result;
+
+    NoticeDraft(TaskData source, String selectedCategory, NoticeParser.Result result) {
+        this.result = result;
+        draft = new CardDraft(source,null,null,selectedCategory,"all");
+        fill(draft,result);
+    }
+
     static String text(JsonObject item, String field) {
         JsonElement value = item.get(field);
         return value != null && value.isJsonPrimitive() ? value.getAsString() : "";
@@ -12,6 +21,7 @@ final class NoticeDraft {
 
     static void fill(CardDraft draft, NoticeParser.Result result) {
         String due = result.date.isEmpty() ? null : result.date;
+        draft.suggestCategory(result.title, result.categoryId);
         draft.finish(result.title, due, 0, "");
         apply(draft.task(), due, due == null ? "" : result.time, result.location,
             result.source, result.reminderEnabled, result.leadMinutes);

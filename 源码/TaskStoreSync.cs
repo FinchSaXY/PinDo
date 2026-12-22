@@ -232,7 +232,10 @@ namespace DeskCard
                     // A concurrent edit can retain a task whose former category was deleted.
                     var category = result.Colors.Resolve(rootTask.Category, rootTask.CategoryId);
                     if (result.Colors.Options().Any(option => option.Id == category.Id))
+                    {
                         TaskOrdering.ApplyCategory(rootTask, category);
+                        rootTask.CategoryFeedback = -1;
+                    }
                 }
                 foreach (var task in rootTask.SelfAndDescendants())
                     SetMissingCreationDate(task, DateTime.Today);

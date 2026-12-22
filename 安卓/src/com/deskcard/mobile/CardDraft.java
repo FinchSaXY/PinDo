@@ -16,8 +16,19 @@ final class CardDraft {
     final boolean step;
     private final TaskData source;
     private final String initialCategory;
+    enum CategoryOrigin {
+        DEFAULT("默认分类"), SUGGESTED("模型建议"), HISTORY("个性化建议"), MANUAL("手动选择");
+        final String label;
+        CategoryOrigin(String label) { this.label = label; }
+    }
+    private CategoryOrigin categoryOrigin = CategoryOrigin.DEFAULT;
 
     CardDraft(TaskData source, String taskId, String parentId, String categoryId, String filter) {
+        this(source, taskId, parentId, categoryId, filter, true);
+    }
+
+    CardDraft(TaskData source, String taskId, String parentId, String categoryId, String filter,
+              boolean explicitCategory) {
         this.source = source;
         board = source.copy();
         added = taskId == null;
@@ -40,7 +51,11 @@ final class CardDraft {
                     if ("doing".equals(status.id)) { profiles.setStatus(item, status.id); break; }
                 }
                 if (categoryId != null) for (Profiles.Option option : profiles.categories()) {
-                    if (categoryId.equals(option.id)) { profiles.setCategory(item, option.id); break; }
+                    if (categoryId.equals(option.id)) {
+                        profiles.setCategory(item, option.id);
+                        if (explicitCategory) categoryOrigin = CategoryOrigin.MANUAL;
+                        break;
+                    }
                 }
             }
             if (filter != null && filter.startsWith("s:")) for (Profiles.Option option : profiles.statuses()) {
@@ -63,7 +78,34 @@ final class CardDraft {
     }
 
     void setStatus(String value) { profiles().setStatus(task(), value); }
-    void setCategory(String value) { profiles().setCategory(task(), value); }
+    void setCategory(String value) {
+        profiles().setCategory(task(), value);
+        categoryOrigin = CategoryOrigin.MANUAL;
+    }
+
+    CategoryOrigin categoryOrigin() { return categoryOrigin; }
+
+    boolean basedOn(TaskData data) { return source == data; }
+
+    void suggestCategory(String title, String modelId) {
+        if (!added || step || categoryOrigin != CategoryOrigin.DEFAULT) return;
+        // Consult the saved list, never the draft containing this suggestion.
+        if (!applySuggestion(PersonalCategory.predict(source,title),CategoryOrigin.HISTORY))
+            applySuggestion(modelId,CategoryOrigin.SUGGESTED);
+    }
+
+    private boolean applySuggestion(String id, CategoryOrigin origin) {
+        if (id == null) return false;
+        Profiles choices = profiles();
+        for (Profiles.Option option : choices.categories()) {
+            if (id.equals(option.id) && (!option.custom || origin == CategoryOrigin.HISTORY)) {
+                choices.setCategory(task(), id);
+                categoryOrigin = origin;
+                return true;
+            }
+        }
+        return false;
+    }
     void remove() { profiles().removeTask(id); }
     boolean alreadyCaptured(String original) { return NoticeDraft.duplicate(source, original); }
 
@@ -85,6 +127,13 @@ final class CardDraft {
         if (source != next && (!source.tasks.equals(next.tasks) || !source.colors.equals(next.colors)
                 || !source.statuses.equals(next.statuses))) {
             throw new IllegalStateException("列表已更新，请重新编辑");
+        }
+        // Only a deliberate category choice is feedback. Preserve older tasks'
+        // original evidence across unrelated edits, and never mark inherited steps.
+        boolean manual = categoryOrigin == CategoryOrigin.MANUAL;
+        if (!step && (added || manual)) {
+            JsonObject saved = profiles().find(id);
+            if (saved != null) saved.addProperty("CategoryFeedback", manual ? System.currentTimeMillis() : -1L);
         }
         // Only the final transition matters. Trying another status, or adding then
         // removing a child in the dialog, must not reset an old completion date.

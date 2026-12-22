@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 
 namespace DeskCard
@@ -64,6 +65,53 @@ namespace DeskCard
                 "negated priority");
             Case("明早七点一刻取件", monday.AddDays(1), "07:15", false);
             Case("今晚八点半提醒我备份文件", monday, "20:30", false);
+            var cereal = Case("今晚6点提醒我带麦片", monday, "18:00", false);
+            Check(cereal.Title == "带麦片" && cereal.ReminderEnabled && cereal.ReminderLeadMinutes == 0,
+                "everyday reminder title and clock");
+            var choices = new CategoryColorProfile();
+            foreach (string original in new[] { cereal.SourceText, "明早出门别忘了带上燕麦片", "提醒我带雨伞",
+                "晚上记得拿水杯", "出发之前把饭盒带上", "买一袋麦片", "回家记得带药" })
+                Check(TaskCardWindow.SuggestCategory(original, null, choices) == "personal", original);
+            Check(TaskCardWindow.SuggestCategory("今晚6点提醒我带合同", null, choices) == "work", "contract");
+            Check(TaskCardWindow.SuggestCategory("今晚6点提醒我带实验样本", null, choices) == "research", "sample");
+            Check(TaskCardWindow.SuggestCategory("今晚6点提醒我带东西", null, choices) == null, "unspecified object");
+            Check(TaskCardWindow.SuggestCategory("记得带东西", null, choices) == null, "template and verb alone");
+            Check(TaskCardWindow.SuggestCategory("记得带合同", null, choices) == "work", "verb alone must not override the object");
+            Check(TaskCardWindow.SuggestCategory(cereal.SourceText, "work", choices) == "work", "explicit selection");
+            var pinned = new CategorySelection(new[] { "work" });
+            var history = new List<TaskItem>();
+            var unknown = Case("记得带东西", null, null, false);
+            string origin;
+            Check(TaskCardWindow.CaptureCategory(cereal, history, pinned, choices, out origin) == "personal"
+                && origin == "模型建议",
+                "a pin keeps a category visible without making an explicit selection");
+            Check(TaskCardWindow.CaptureCategory(unknown, history, pinned, choices, out origin) == "work"
+                && origin == "沿用固定分类", "keep pin when uncertain");
+            var custom = choices.Add("早餐清单", "#ABCDEF");
+            var corrected = new TaskItem { Title = "带麦片", CategoryId = custom.Id, CategoryFeedback = 1710000000000L };
+            history.Add(corrected);
+            pinned.Reveal("personal");
+            Check(pinned.Includes("personal") && TaskCardWindow.CaptureCategory(cereal, history, pinned, choices, out origin)
+                == custom.Id && origin == "个性化建议", "auto-reveal must not override personal history");
+            pinned.Select("work");
+            pinned.Reveal(custom.Id);
+            Check(pinned.Includes(custom.Id) && TaskCardWindow.CaptureCategory(cereal, history, pinned, choices, out origin) == "work"
+                && origin == "手动选择",
+                "clicking the pinned category makes it explicit");
+            pinned.Select(null);
+            Check(TaskCardWindow.CaptureCategory(unknown, history, pinned, choices, out origin) == null
+                && origin == "默认分类", "do not present the fallback as a prediction");
+            var second = new TaskItem { Title = "另一个", CategoryFeedback = -1 };
+            var step = new TaskItem { Title = "子任务" };
+            second.Steps.Add(step);
+            history.Add(second);
+            Check(TaskOrdering.MoveRoot(history, choices, new StatusProfile(), second, corrected, custom.Id, true)
+                && second.CategoryId == custom.Id && second.CategoryFeedback > 0 &&
+                step.CategoryId == custom.Id && step.CategoryFeedback <= 0,
+                "a drag across categories teaches only the root");
+            second.CategoryFeedback = 1720000000000L;
+            Check(TaskOrdering.MoveRoot(history, choices, new StatusProfile(), second, corrected, custom.Id, false)
+                && second.CategoryFeedback == 1720000000000L, "reordering in the same category is not feedback");
             Case("下周一上午十点半开会", monday.AddDays(7), "10:30", false);
             Case("后天 14：05 交表", monday.AddDays(2), "14:05", false);
             Case("明天上午 09:05 去3号楼取快递", monday.AddDays(1), "09:05", false);

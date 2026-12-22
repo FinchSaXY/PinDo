@@ -40,6 +40,8 @@ namespace DeskCard
         private readonly TaskCategory stepCategory;
         private readonly string stepCategoryId;
         private readonly ContentControl categorySelector;
+        private bool categoryChosen;
+        private readonly TextBlock categoryCaption;
         private List<CategoryDefinition> categoryChoices;
         private RadioButton[] categoryOptions;
         private ComboBox categoryPicker;
@@ -81,7 +83,7 @@ namespace DeskCard
         public TaskEditor(Window owner, TaskItem item, bool isStep, DateTime? defaultDueDate, Priority defaultPriority,
             TaskCategory defaultCategory, CategoryColorProfile categoryColors, StatusProfile statuses, string defaultCategoryId,
             Func<Window, Tuple<CategoryColorProfile, string>> addCategory, TaskItem draft = null, string warning = null,
-            bool suggestedCategory = false)
+            string categoryOrigin = null)
         {
             TaskItem preview = item ?? draft;
             original = item;
@@ -92,6 +94,7 @@ namespace DeskCard
             this.statuses = statuses ?? new StatusProfile();
             this.addCategory = addCategory;
             this.isStep = isStep;
+            categoryChosen = item == null && categoryOrigin == CategorySelection.ManualOrigin;
             stepCategory = defaultCategory;
             stepCategoryId = defaultCategoryId;
             Color savedColor;
@@ -299,8 +302,11 @@ namespace DeskCard
             if (!isStep)
             {
                 categorySelector = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
-                panel.Children.Add(CreateField(draft == null ? "分类" : suggestedCategory
-                    ? "分类（本机模型建议，可修改）" : "分类（沿用看板选项，可修改）", CreateCategoryField()));
+                var field = CreateField(draft == null || categoryOrigin == null ? "分类" :
+                    "分类（" + categoryOrigin + " · " + this.categoryColors.Resolve(defaultCategory, defaultCategoryId).Name + "）",
+                    CreateCategoryField());
+                if (draft != null) categoryCaption = (TextBlock)field.Children[0];
+                panel.Children.Add(field);
                 RebuildCategorySelector(this.categoryColors.Resolve(item == null ? defaultCategory : item.Category,
                     item == null ? defaultCategoryId : item.CategoryId));
             }
@@ -529,6 +535,14 @@ namespace DeskCard
 
             categoryColors = added.Item1;
             RebuildCategorySelector(categoryColors.Resolve(previous.BaseCategory, added.Item2));
+            CategoryChosen();
+        }
+
+        private void CategoryChosen()
+        {
+            categoryChosen = true;
+            if (categoryCaption != null)
+                categoryCaption.Text = "分类（" + CategorySelection.ManualOrigin + " · " + SelectedCategory.Name + "）";
             UpdateTitleColors();
         }
 
@@ -542,7 +556,7 @@ namespace DeskCard
             {
                 categoryPicker = CreateColorPicker("分类", categoryChoices.ConvertAll(category =>
                     new ColorPickerOption(category.Name, category.Fill)), selectedIndex);
-                categoryPicker.SelectionChanged += delegate { UpdateTitleColors(); };
+                categoryPicker.SelectionChanged += delegate { CategoryChosen(); };
                 categorySelector.Content = categoryPicker;
             }
             else
@@ -555,7 +569,8 @@ namespace DeskCard
                     Color fill = categoryChoices[index].Fill;
                     option.Template = CreateChoiceTemplate(Brush(fill), Brush(TaskAppearance.NameInk(fill)));
                     option.ToolTip = categoryChoices[index].Name;
-                    option.Checked += delegate { UpdateTitleColors(); };
+                    option.Checked += delegate { CategoryChosen(); };
+                    option.Click += delegate { if (!categoryChosen) CategoryChosen(); };
                 }
             }
         }
@@ -815,6 +830,8 @@ namespace DeskCard
                 Title = title,
                 Category = category.BaseCategory,
                 CategoryId = category.IsCustom ? category.Id : null,
+                CategoryFeedback = !isStep && categoryChosen ? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() :
+                    original == null ? -1 : original.CategoryFeedback,
                 NameColor = cardColorOverride,
                 Priority = (Priority)SelectedIndex(priorityOptions),
                 State = hasSubtasks ? (original == null ? InitialState : original.State) : status.Kind,

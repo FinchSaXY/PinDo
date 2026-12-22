@@ -20,10 +20,13 @@ import android.os.Looper;
 import android.text.InputType;
 import android.util.AtomicFile;
 import android.util.Patterns;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -69,8 +72,11 @@ public final class MainActivity extends Activity {
     private Session session;
     private TaskBoard board;
     private CardEditor editor;
-    private String pendingText;
-    private NoticeParser.Result parsed;
+    private enum Capture { CLIPBOARD, SELECTION, INPUT }
+    private Capture pendingCapture;
+    private String captureCategory, pendingSource;
+    private AlertDialog quickPrompt;
+    private NoticeDraft prepared;
     private boolean externalCapture, savingCapture;
     private AlertDialog profilePrompt;
     private static final int EDIT_IMAGE = 2218;
@@ -111,7 +117,7 @@ public final class MainActivity extends Activity {
                 finish();
                 return;
             }
-            parseText(original);
+            requestPreview(original, Capture.SELECTION);
         }
         String lastError = TaskApplication.previousError(this);
         if (lastError != null) {
@@ -127,14 +133,19 @@ public final class MainActivity extends Activity {
         super.onSaveInstanceState(out);
     }
 
+    private boolean capturing() {
+        return editor != null || pendingCapture != null || quickPrompt != null || savingCapture;
+    }
+
     void pasteTask() {
-        if (!available() || editor != null || pendingText != null) return;
+        if (!available() || capturing()) return;
         String text = null;
         try {
             ClipboardManager clipboard = getSystemService(ClipboardManager.class);
             if (clipboard != null) text = TextCapture.clip(clipboard.getPrimaryClip());
         } catch (RuntimeException denied) { /* Foreground clipboard access may be disabled. */ }
-        receiveText(text);
+        if (text == null) quickTask();
+        else requestPreview(text, Capture.CLIPBOARD);
     }
 
     boolean receiveText(String text) {
@@ -142,45 +153,75 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, "请选择一段不超过 4096 字符的纯文字", Toast.LENGTH_SHORT).show();
             return false;
         }
-        if (!available() || editor != null || pendingText != null || savingCapture) return false;
-        parseText(text);
+        if (!available() || capturing()) return false;
+        requestPreview(text, Capture.SELECTION);
         return true;
     }
 
-    private void parseText(String text) {
-        pendingText = text;
+    private void prepareText(String text, String category, boolean clipboard, Consumer<NoticeDraft> done) {
+        TaskData saved = session.data;
         Session.IO.execute(() -> {
-            NoticeParser.Result result;
-            try { result = NoticeParser.parse(text); }
-            catch (RuntimeException | LinkageError invalid) {
-                Session.MAIN.post(this::failedCapture);
-                return;
-            }
+            NoticeDraft draft = null;
+            try {
+                NoticeParser.Result result = NoticeParser.parse(text);
+                if (!clipboard || TextCapture.canPreview(result)) draft = new NoticeDraft(saved,category,result);
+            } catch (RuntimeException | LinkageError invalid) { /* Let the caller offer a retry. */ }
+            NoticeDraft value = draft;
             Session.MAIN.post(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                parsed = result;
-                tryOpenCapture();
+                if (!isFinishing() && !isDestroyed()) done.accept(value);
             });
         });
     }
 
+    private void requestPreview(String text, Capture from) {
+        pendingCapture = from;
+        captureCategory = externalCapture ? null : board.selectedCategory();
+        pendingSource = text;
+        tryOpenCapture();
+    }
+
     private void failedCapture() {
         if (isDestroyed() || isFinishing()) return;
-        pendingText = null;
-        parsed = null;
+        pendingCapture = null;
+        pendingSource = null;
+        prepared = null;
         Toast.makeText(this, "这段文字暂时无法识别，请缩短后重试", Toast.LENGTH_LONG).show();
         if (externalCapture) finish();
         if (session != null) session.pumpSync();
     }
 
     private void tryOpenCapture() {
-        if (!resumed || session == null || parsed == null || !available() || editor != null
+        if (!resumed || session == null || pendingCapture == null
+                || !available() || editor != null || quickPrompt != null
                 || session.owner != this || isDestroyed() || isFinishing()) return;
-        NoticeParser.Result result = parsed;
-        parsed = null;
-        pendingText = null;
+        Capture from = pendingCapture;
+        // A cold share arrives before the board loads. Build its suggestion once
+        // the saved list is available, and rebuild if another activity replaced it.
+        if (prepared != null && !prepared.draft.basedOn(session.data)) {
+            pendingSource = prepared.result.source;
+            prepared = null;
+        }
+        if (pendingSource != null) {
+            String text = pendingSource;
+            pendingSource = null;
+            prepareText(text,captureCategory,from == Capture.CLIPBOARD,notice -> {
+                if (notice != null) prepared = notice;
+                else if (from == Capture.CLIPBOARD) pendingCapture = Capture.INPUT;
+                else { failedCapture(); return; }
+                tryOpenCapture();
+            });
+            return;
+        }
+        if (prepared == null && from != Capture.INPUT) return;
+        NoticeDraft notice = prepared;
+        prepared = null;
+        pendingCapture = null;
+        if (from == Capture.INPUT) {
+            showQuickTask(captureCategory);
+            return;
+        }
         try {
-            editor = new CardEditor(this, session.data, null, null, null, "all", mutation -> {
+            editor = new CardEditor(this, notice.draft, mutation -> {
                 if (savingCapture) return;
                 savingCapture = true;
                 session.change(mutation, ok -> {
@@ -195,12 +236,101 @@ public final class MainActivity extends Activity {
                 editor = null;
                 if (externalCapture && !savingCapture && !isChangingConfigurations()) finish();
                 session.pumpSync();
-            }, result);
+            }, notice.result);
             editor.show();
         } catch (IllegalArgumentException invalid) {
             editor = null;
-            failedCapture();
+            if (from == Capture.CLIPBOARD) showQuickTask(captureCategory);
+            else failedCapture();
         }
+    }
+
+    void quickTask() {
+        if (available() && !capturing()) showQuickTask(board.selectedCategory());
+    }
+
+    private void showQuickTask(String category) {
+        EditText input = new EditText(this);
+        input.setContentDescription("快速添加任务");
+        input.setHint("例如，明晚6点提醒我带麦片");
+        input.setTextSize(16);
+        input.setSingleLine(true);
+        input.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        LinearLayout fields = new LinearLayout(this);
+        fields.setPadding(dp(20),dp(8),dp(20),0);
+        fields.addView(input, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("快速添加").setView(fields)
+                .setNegativeButton("取消",null).setPositiveButton("添加",null).create();
+        quickPrompt = dialog;
+        dialog.setOnDismissListener(d -> {
+            quickPrompt = null;
+            session.pumpSync();
+        });
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        dialog.show();
+        input.requestFocus();
+        Button submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        submit.setOnClickListener(v -> {
+            if (!submit.isEnabled() || !dialog.isShowing()) return;
+            String text = input.getText().toString().trim();
+            if (text.isEmpty() || text.length() > TextCapture.LIMIT) {
+                input.setError("请输入 1 至 4096 个字符的任务");
+                return;
+            }
+            submit.setEnabled(false);
+            prepareText(text,category,false,notice -> {
+                if (!dialog.isShowing()) return;
+                submit.setEnabled(true);
+                if (!text.equals(input.getText().toString().trim())) return;
+                if (notice == null || !TextCapture.hasTask(notice.result)) input.setError("请写清要做的事");
+                else if (!notice.result.warning.isEmpty()) input.setError(notice.result.warning);
+                else if (!available() || session.owner != this || !notice.draft.basedOn(session.data))
+                    input.setError("看板已更新，请重试");
+                else if (notice.draft.alreadyCaptured(notice.result.source)) input.setError("已有相同的未完成任务");
+                else saveQuickTask(dialog,input,notice);
+            });
+        });
+        input.setOnEditorActionListener((v,action,event) -> {
+            if (action == EditorInfo.IME_ACTION_DONE || event != null
+                    && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN) {
+                submit.performClick();
+                return true;
+            }
+            return false;
+        });
+    }
+
+    private void saveQuickTask(AlertDialog dialog, EditText input, NoticeDraft notice) {
+        CardDraft draft = notice.draft;
+        NoticeParser.Result result = notice.result;
+        // Keep the original text on screen until the atomic write succeeds.
+        dialog.setCancelable(false);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
+        input.setEnabled(false);
+        session.change(draft::commit, ok -> {
+            if (isDestroyed() || isFinishing() || !dialog.isShowing()) return;
+            if (ok) {
+                dialog.dismiss();
+                String message = "已添加到" + (draft.categoryOrigin() == CardDraft.CategoryOrigin.DEFAULT ? "默认分类" : "")
+                        + "「" + draft.profiles().category(draft.task()).name + "」";
+                if (draft.categoryOrigin() == CardDraft.CategoryOrigin.HISTORY)
+                    message += "（" + draft.categoryOrigin().label + "）";
+                int level = NoticeParser.reminderEvent(result.title,result.source,result.leadMinutes)
+                        ? ReminderReceiver.MEETINGS : ReminderReceiver.TIMED;
+                if (result.reminderEnabled && (ReminderReceiver.levels(this) & level) == 0)
+                    message += "，此类手机提醒未开启";
+                Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
+                return;
+            }
+            dialog.setCancelable(true);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
+            input.setEnabled(true);
+            input.requestFocus();
+            input.setError("保存失败，请检查存储空间后重试");
+        });
     }
 
     private void openTasks() {
@@ -372,6 +502,7 @@ public final class MainActivity extends Activity {
             replacementPrompt.dismiss();
         }
         if (editor != null) editor.dismiss();
+        if (quickPrompt != null) quickPrompt.dismiss();
         if (profilePrompt != null) profilePrompt.dismiss();
         if (board != null) board.dispose();
         if (syncPrompt != null) {
@@ -442,11 +573,15 @@ public final class MainActivity extends Activity {
     }
 
     void taskEditor(String taskId, String parentId, String category, String filter) {
-        if (!available() || editor != null || pendingText != null) return;
-        editor = new CardEditor(this, session.data, taskId, parentId, category, filter, this::mutate, () -> {
+        if (!available() || capturing()) return;
+        // An ordinary new card may start in the last pinned group. That
+        // preference alone does not count as an explicit category selection.
+        boolean explicit = category != null && category.equals(board.selectedCategory());
+        CardDraft draft = new CardDraft(session.data,taskId,parentId,category,filter,explicit);
+        editor = new CardEditor(this, draft, this::mutate, () -> {
             editor = null;
             session.pumpSync();
-        });
+        }, null);
         editor.show();
     }
 
@@ -1060,7 +1195,7 @@ public final class MainActivity extends Activity {
 
         private boolean canApplySync() {
             return operation == null && importCandidate == null && !exportPickerOpen
-                && (owner == null || (owner.editor == null && owner.pendingText == null && owner.profilePrompt == null
+                && (owner == null || (!owner.capturing() && owner.profilePrompt == null
                     && (owner.board == null || !owner.board.interacting())));
         }
 

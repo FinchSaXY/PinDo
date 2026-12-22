@@ -6,8 +6,10 @@ namespace DeskCard
 {
     internal sealed class CategorySelection
     {
+        internal const string ManualOrigin = "手动选择";
         private static readonly StringComparer Comparison = StringComparer.OrdinalIgnoreCase;
         private readonly List<string> pins;
+        private string revealedId;
 
         internal bool ShowAll { get; private set; }
         internal string TemporaryId { get; private set; }
@@ -30,7 +32,8 @@ namespace DeskCard
         {
             string normalized = NormalizeId(id);
             return normalized != null &&
-                (ShowAll || Comparison.Equals(TemporaryId, normalized) || pins.Contains(normalized, Comparison));
+                (ShowAll || Comparison.Equals(TemporaryId, normalized) || Comparison.Equals(revealedId, normalized)
+                    || pins.Contains(normalized, Comparison));
         }
 
         internal bool IsPinned(string id)
@@ -40,12 +43,20 @@ namespace DeskCard
 
         internal void Select(string id)
         {
+            revealedId = null;
             TemporaryId = NormalizeId(id);
             ShowAll = TemporaryId == null;
         }
 
+        // Showing the item just saved or moved must not set the next task's category.
+        internal void Reveal(string id)
+        {
+            if (!Includes(id)) revealedId = NormalizeId(id);
+        }
+
         internal void RestoreView(bool showAll, string temporaryId)
         {
+            revealedId = null;
             TemporaryId = showAll ? null : NormalizeId(temporaryId);
             ShowAll = showAll || (TemporaryId == null && pins.Count == 0);
         }
@@ -56,6 +67,7 @@ namespace DeskCard
             if (normalized == null)
                 return;
 
+            revealedId = null;
             int index = pins.FindIndex(value => Comparison.Equals(value, normalized));
             if (index < 0)
                 pins.Add(normalized);

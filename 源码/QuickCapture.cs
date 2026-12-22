@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
@@ -405,6 +406,27 @@ namespace DeskCard
             if (!String.IsNullOrEmpty(preferred)) return preferred;
             string id = TaskCategoryModel.Predict(text);
             return id != null && choices.Options().Any(c => c.Id == id && !c.IsCustom) ? id : null;
+        }
+
+        internal static string CaptureCategory(TaskItem draft, IEnumerable<TaskItem> history, CategorySelection selection,
+            CategoryColorProfile choices, out string origin)
+        {
+            // A pin keeps a category visible. Only a deliberate selection overrides a prediction.
+            if (selection.TemporaryId != null)
+            {
+                origin = CategorySelection.ManualOrigin;
+                return selection.TemporaryId;
+            }
+            string id = PersonalCategory.Predict(history, choices, draft.Title);
+            if (id != null)
+            {
+                origin = "个性化建议";
+                return id;
+            }
+            id = SuggestCategory(draft.SourceText, null, choices);
+            origin = id != null ? "模型建议" :
+                selection.PreferredId != null ? "沿用固定分类" : "默认分类";
+            return id ?? selection.PreferredId;
         }
 
         private void OpenCapture(string text, string unavailable)

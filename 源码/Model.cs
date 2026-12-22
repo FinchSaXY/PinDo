@@ -69,6 +69,11 @@ namespace DeskCard
         [DataMember(EmitDefaultValue = false)]
         public string CategoryId { get; set; }
 
+        // 0 is an older task, -1 is automatic, positive values mark a user's
+        // category choice in UTC milliseconds. Only roots contribute feedback.
+        [DataMember(EmitDefaultValue = false)]
+        public long CategoryFeedback { get; set; }
+
         [DataMember]
         public DateTime? DueDate { get; set; }
 

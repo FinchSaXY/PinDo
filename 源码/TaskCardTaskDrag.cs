@@ -212,7 +212,7 @@ namespace DeskCard
             if (!TaskOrdering.MoveRoot(items, categoryColors, statuses, moving, target, destination.Id, after))
                 return false;
             if (changingCategory && !InCategory(moving))
-                categorySelection.Select(destination.Id);
+                categorySelection.Reveal(destination.Id);
             SaveAndRender();
             return true;
         }

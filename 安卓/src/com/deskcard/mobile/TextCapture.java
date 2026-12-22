@@ -3,6 +3,7 @@ package com.deskcard.mobile;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.Intent;
+import android.util.Patterns;
 
 /** Receive just a text value. Never resolve URIs, launch embedded intents or keep spans. */
 final class TextCapture {
@@ -51,6 +52,29 @@ final class TextCapture {
         } catch (RuntimeException malformed) {
             return null;
         }
+    }
+
+    // When no title is found the parser can return the original text as a
+    // display fallback. A time alone must never become a one-tap task.
+    static boolean hasTask(NoticeParser.Result result) {
+        if (!result.hasTitle) return false;
+        String title = NoticeParser.DATE.matcher(result.title).replaceAll("");
+        title = NoticeParser.TIME.matcher(title).replaceAll("")
+                .replaceAll("(?:半|[0-9零〇一二两三四五六七八九十]+)个?(?:小时|分钟)后|提醒我|记得", "")
+                .replaceAll("凌晨|早上?|上午|中午|下午(?!茶)|傍晚|晚上?", "");
+        return title.codePoints().anyMatch(Character::isLetter);
+    }
+
+    // Only apply clipboard heuristics to the paste button. A share, a drop
+    // or an explicitly typed task is already a deliberate choice of text.
+    static boolean canPreview(NoticeParser.Result result) {
+        String text = result.source.trim();
+        if (!hasTask(result) || Patterns.WEB_URL.matcher(text).matches()
+                || Patterns.EMAIL_ADDRESS.matcher(text).matches()
+                || text.matches("(?i)(?:[a-z]+://|www\\.)\\S+")) return false;
+        return !result.date.isEmpty() || !result.location.isEmpty() || !result.evidence.isEmpty()
+                || NoticeParser.TIME.matcher(result.title).find()
+                || result.title.codePoints().filter(Character::isLetter).limit(2).count() == 2;
     }
 
     private static String plain(CharSequence text) {

@@ -39,6 +39,7 @@ import static com.deskcard.mobile.TaskData.string;
 
 /** A mobile rendering of the desktop board. The task model and cloud session are owned by the activity. */
 final class TaskBoard extends BoardViews {
+    private static final String QUICK_ADD = "粘贴/快速添加";
     private static final String[] PRIORITIES = {"普通","中等","紧急"};
     private static final int[] PRIORITY_COLORS = {0xffd9e6ef,0xfff6dba4,0xfff8c4c9};
     private static final String[] PALETTE = {"#D5EFF1","#DDEADB","#E0E8FB","#EBDFF6","#FBE6D6","#FAE1E5","#E5E9EE"};
@@ -117,12 +118,17 @@ final class TaskBoard extends BoardViews {
         cloud.setMinHeight(dp(38));
         cloud.setOnClickListener(v -> owner.showSyncSettings());
         footer.addView(cloud,flex());
-        TextView paste = pill("粘贴添加",12,GREEN,PAPER,36,10,true);
+        TextView paste = pill(QUICK_ADD,12,GREEN,PAPER,40,8,true);
+        paste.setAutoSizeTextTypeUniformWithConfiguration(10,12,1,TypedValue.COMPLEX_UNIT_SP);
         paste.setOnClickListener(v -> {
             if (ready) owner.pasteTask();
-            else toast("请等看板加载完成后再粘贴");
+            else toast("请等看板加载完成后再添加");
         });
-        paste.setTooltipText("点按粘贴文字。分屏时也可将选中的文字拖到看板上。");
+        paste.setOnLongClickListener(v -> {
+            if (ready) owner.quickTask();
+            else toast("请等看板加载完成后再添加");
+            return true;
+        });
         footer.addView(paste,margins(WRAP,WRAP,0,5,0,0,0));
         setOnDragListener((v,event) -> {
             if (disposed || event.getLocalState() != null) return false;
@@ -143,7 +149,7 @@ final class TaskBoard extends BoardViews {
                     return owner.receiveText(TextCapture.clip(event.getClipData()));
                 case DragEvent.ACTION_DRAG_EXITED:
                 case DragEvent.ACTION_DRAG_ENDED:
-                    paste.setText("粘贴添加");
+                    paste.setText(QUICK_ADD);
                     return true;
                 default:
                     return true;
@@ -717,7 +723,7 @@ final class TaskBoard extends BoardViews {
     private void settingsMenu(View anchor) {
         PopupMenu menu = menu(anchor);
         if (ready) {
-            action(menu,"从剪贴板添加",owner::pasteTask);
+            action(menu,QUICK_ADD,owner::pasteTask);
             action(menu,"分类设置",() -> owner.editProfile(true));
             action(menu,"状态管理",() -> owner.editProfile(false));
             action(menu,"看板名称",this::rename);
@@ -729,7 +735,8 @@ final class TaskBoard extends BoardViews {
         if (ready) action(menu,"导出备份",() -> owner.transfer(false));
         action(menu,"操作提示",() -> show(new AlertDialog.Builder(owner).setTitle("操作提示")
                 .setMessage("分屏时，如果对方应用支持跨应用拖放，按住选中的文字拖到看板任意位置，看到「松开识别」后松手。\n\n"
-                        + "拖不动时，可将文字分享给 PinDo，或先复制再点「粘贴添加」。核对内容后点「添加」。\n\n"
+                        + "也可以分享文字给 PinDo，或先复制再点「" + QUICK_ADD + "」。核对预览后点「添加」。\n\n"
+                        + "没有可识别的文字时，直接输入一句话就能添加。长按「" + QUICK_ADD + "」可跳过剪贴板。\n\n"
                         + "点看板名称可修改标题。长按分类可以固定或取消固定。\n\n点任务标题编辑，长按标题可拖动排序。点右侧状态切换，长按可直接选择。父任务的状态由子任务决定。\n\n点任务右下角的更多按钮可添加子任务。")
                 .setPositiveButton("知道了",null)));
         menu.show();
@@ -760,6 +767,9 @@ final class TaskBoard extends BoardViews {
         });
         modal.show();
     }
+
+    // A pinned group remains visible even when it hasn't been selected.
+    String selectedCategory() { return allCategories ? null : category; }
 
     boolean interacting() { return modal != null || moving != null || popup != null; }
 

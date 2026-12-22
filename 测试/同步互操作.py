@@ -128,6 +128,7 @@ def test_exchange(windows, android, base, temporary_dir, dav):
     empty = {"tasks": [], "colors": {}, "statuses": {}}
     child = {"Id": CHILD, "Title": "子任务", "FutureField": {"list": ["保留", None, 3]}, "Steps": []}
     parent = {"Id": PARENT, "Title": "项目", "Priority": 2, "Steps": [child],
+              "Category": 1, "CategoryFeedback": -1,
               "CompletionNote": "2026-12-15 跟进",
               "Reviews": [{"Date": "2026-12-15", "Title": "项目", "Before": "待开始",
                            "After": "进行中", "Signature": "test-signature", "Added": False,
@@ -138,7 +139,11 @@ def test_exchange(windows, android, base, temporary_dir, dav):
     assert android_first["snapshot"] == initial and android_first["conflicts"] == 0
 
     mobile_local = copy.deepcopy(android_first["snapshot"])
-    mobile_local["tasks"].append({"Id": MOBILE_TASK, "Title": "安卓新增", "Steps": []})
+    # Corrections travel with the task, retaining the complete millisecond value.
+    custom = "b" * 32
+    mobile_local["colors"]["Categories"] = [{"Id": custom, "Name": "编辑部", "Hex": "#FAEADB"}]
+    mobile_local["tasks"][0].update(CategoryId=custom, CategoryFeedback=1810000000123)
+    mobile_local["tasks"].append({"Id": MOBILE_TASK, "Title": "安卓新增", "Steps": [], "CategoryFeedback": -1})
     mobile_local["statuses"] = {"Statuses": [{"Id": "todo", "Name": "准备", "Kind": 0, "Hex": "#AABBCC"}]}
     android_added = exchange(android, ANDROID, mobile_local, android_first)
     win_merged = exchange(windows, WINDOWS, win_first["snapshot"], win_first)
@@ -198,6 +203,9 @@ def test_exchange(windows, android, base, temporary_dir, dav):
     again = exchange(android, ANDROID, changed, mobile)
     assert all(s["conflicts"] == 0 for s in (published, received, phone, mobile, pc1, pc2, again))
     assert not again["needsPublish"] and again["snapshot"] == changed
+    assert again["snapshot"]["tasks"][0]["CategoryFeedback"] == 1810000000123
+    assert again["snapshot"]["tasks"][0]["CategoryId"] == custom
+    print("PASS custom categories, manual correction time and automatic feedback flags")
     print("PASS two PCs and Android share title, category settings, pins, background and opacity")
 
 

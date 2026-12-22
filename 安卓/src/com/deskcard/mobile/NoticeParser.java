@@ -53,7 +53,8 @@ final class NoticeParser {
 
     static final class Result {
         final String source, title, date, time, location, warning, evidence;
-        final boolean reminderEnabled;
+        final String categoryId;
+        final boolean reminderEnabled, hasTitle;
         final int leadMinutes;
 
         private Result(String source, String title, LocalDate date, LocalTime time, String location, String warning) {
@@ -63,8 +64,10 @@ final class NoticeParser {
         private Result(String source, String title, LocalDate date, LocalTime time, String location,
                        String warning, boolean estimatedEvent) {
             this.source = source;
+            this.categoryId = TaskCategoryModel.predict(source);
             this.evidence = "";
-            String candidate = title.isEmpty() ? NoticeFieldModel.normalize(source) : title;
+            hasTitle = !title.isEmpty();
+            String candidate = hasTitle ? title : NoticeFieldModel.normalize(source);
             if (candidate.length() > 120) {
                 candidate = candidate.substring(0, Character.isHighSurrogate(candidate.charAt(118)) ? 118 : 119) + "…";
                 warning += " 标题已缩短，请核对原文。";
@@ -83,7 +86,9 @@ final class NoticeParser {
         // Only the selected instruction determines whether this reminder is actionable.
         Result(String source, Result selected, String name, String venue, String note, boolean event, boolean conflict) {
             this.source = source;
+            this.categoryId = TaskCategoryModel.predict(source);
             this.title = name;
+            this.hasTitle = !name.isEmpty();
             this.date = conflict ? "" : selected.date;
             this.time = conflict ? "" : selected.time;
             this.location = venue;

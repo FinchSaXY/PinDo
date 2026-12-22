@@ -129,7 +129,7 @@ public class BoardUiTest {
             assertEquals(65,saved.colors.get("BackgroundTransparency").getAsInt());
 
             assertEquals(320, Math.round(root.getWidth()/app.getResources().getDisplayMetrics().density));
-            checkWidth(root,title,"Pin","设置","同步","添加任务","工作","个人","今天 1","紧急 1","工作任务","个人任务");
+            checkWidth(root,title,"Pin","设置","同步","添加任务","粘贴/快速添加","工作","个人","今天 1","紧急 1","工作任务","个人任务");
             // Both single-line cards must fit above the footer, including the one without a due date.
             int[] work = new int[2], personal = new int[2];
             require(root,"工作任务").getLocationInWindow(work);

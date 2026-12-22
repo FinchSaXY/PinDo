@@ -266,7 +266,10 @@ final class BoardModel {
         int dest = target == null ? cards.size() : cards.indexOf(target) + (after ? 1 : 0);
         if (before == dest || dest < 0) return false;
         cards.add(dest, moving);
-        if (before < 0) profiles.setCategory(moving, category);
+        if (before < 0) {
+            profiles.setCategory(moving, category);
+            moving.addProperty("CategoryFeedback", System.currentTimeMillis());
+        }
         for (int i = 0; i < cards.size(); i++) cards.get(i).addProperty("ManualOrder", i);
         return true;
     }

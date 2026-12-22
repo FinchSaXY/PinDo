@@ -43,7 +43,10 @@ namespace DeskCard
                 return false;
 
             if (changesCategory)
+            {
                 ApplyCategory(moving, destination);
+                moving.CategoryFeedback = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            }
 
             for (int index = 0; index < group.Count; index++)
                 group[index].ManualOrder = index;

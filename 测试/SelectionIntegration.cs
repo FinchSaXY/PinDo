@@ -235,6 +235,7 @@ namespace DeskCard
             CheckOneClick(Meeting, "one-click meeting");
             var saved = store.Load().Single(item => item.Id == items[0].Id);
             AssertCheck(saved.Title == "年度协作大会" && saved.DueDate == new DateTime(2026,12,29)
+                && saved.CategoryFeedback == -1
                 && saved.DueTime == "09:45" && saved.ReminderEnabled && saved.State == WorkState.Doing
                 && saved.Location == "东楼3楼306室" && saved.ReminderLeadMinutes == 15
                 && saved.CreatedDate == DateTime.Today && saved.Category == TaskCategory.Work

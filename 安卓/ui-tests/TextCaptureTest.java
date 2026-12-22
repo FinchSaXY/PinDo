@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.TextView;
 import com.google.gson.JsonObject;
@@ -200,7 +201,7 @@ public final class TextCaptureTest {
             activity.setup();
             waitFor(app::available);
             app.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("msg",source));
-            find(app.getWindow().getDecorView(),"粘贴添加").performClick();
+            find(app.getWindow().getDecorView(),"粘贴/快速添加").performClick();
             View sheet=preview();
             assertEquals("教师发展培训", ((EditText)find(sheet,"名称")).getText().toString());
             assertEquals("13:00",((EditText)find(sheet,"时刻")).getText().toString());
@@ -228,7 +229,7 @@ public final class TextCaptureTest {
             activity.setup();
             waitFor(app::available);
             app.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("msg",source));
-            find(app.getWindow().getDecorView(),"粘贴添加").performClick();
+            find(app.getWindow().getDecorView(),"粘贴/快速添加").performClick();
             View sheet=preview();
             assertEquals(name, ((EditText)find(sheet,"名称")).getText().toString());
             assertEquals("13:00",((EditText)find(sheet,"时刻")).getText().toString());
@@ -262,7 +263,7 @@ public final class TextCaptureTest {
             activity.setup();
             waitFor(app::available);
             app.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("msg",TEXT));
-            View paste=find(app.getWindow().getDecorView(),"粘贴添加");
+            View paste=find(app.getWindow().getDecorView(),"粘贴/快速添加");
             assertFalse(new File(app.getFilesDir(),"task-data.zip").exists());
             paste.performClick();
             View sheet=preview();
@@ -270,6 +271,261 @@ public final class TextCaptureTest {
             find(sheet,"取消").performClick();
             Shadows.shadowOf(Looper.getMainLooper()).idle();
             assertFalse(app.isFinishing());
+        }
+    }
+
+    @Test @Config(qualifiers="w320dp-h620dp")
+    public void unusableClipboardOpensBlankFocusedInputAndCancelDoesNotWrite() throws Exception {
+        try(ActivityController<MainActivity> activity=Robolectric.buildActivity(MainActivity.class)) {
+            MainActivity app=activity.get();
+            app.setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+            activity.setup();
+            waitFor(app::available);
+            ClipboardManager clipboard=app.getSystemService(ClipboardManager.class);
+            View button=find(app.getWindow().getDecorView(),"粘贴/快速添加");
+            for (ClipData clip : new ClipData[]{
+                    null, ClipData.newRawUri("image",Uri.parse("content://example/image")),
+                    ClipData.newPlainText("spaces","  \n "),
+                    ClipData.newPlainText("code","123456"),
+                    ClipData.newPlainText("no title","你好，谢谢！"),
+                    ClipData.newPlainText("link","https://example.org/notes"),
+                    ClipData.newPlainText("time","明晚6点提醒我"),
+                    ClipData.newPlainText("too long","a".repeat(4097)),
+                    // NFKC expands each ligature, exceeding the parser's normalized length limit.
+                    ClipData.newPlainText("parse failure","ﬃ".repeat(1500))}) {
+                if (clip == null) clipboard.clearPrimaryClip(); else clipboard.setPrimaryClip(clip);
+                button.performClick();
+                View sheet=preview();
+                EditText input=(EditText)find(sheet,"快速添加任务");
+                assertNotNull(input);
+                assertTrue(input.hasFocus());
+                assertEquals("",input.getText().toString());
+                input.setText("取消这次输入");
+                find(sheet,"取消").performClick();
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                assertFalse(new File(app.getFilesDir(),"task-data.zip").exists());
+            }
+        }
+    }
+
+    @Test public void pasteShowsSuggestionAndRespectsManualCorrection() throws Exception {
+        try(ActivityController<MainActivity> activity=Robolectric.buildActivity(MainActivity.class)) {
+            MainActivity app=activity.get();
+            app.setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+            activity.setup();
+            waitFor(app::available);
+            ClipboardManager clipboard=app.getSystemService(ClipboardManager.class);
+            View paste=find(app.getWindow().getDecorView(),"粘贴/快速添加");
+            clipboard.setPrimaryClip(ClipData.newPlainText("msg","记得带东西"));
+            paste.performClick();
+            View sheet=preview();
+            assertNotNull(find(sheet,"分类（默认分类）"));
+            find(sheet,"取消").performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            clipboard.setPrimaryClip(ClipData.newPlainText("msg","今晚6点提醒我带麦片"));
+            paste.performClick();
+            sheet=preview();
+            assertEquals("带麦片", ((EditText)find(sheet,"名称")).getText().toString());
+            assertEquals("18:00", ((EditText)find(sheet,"时刻")).getText().toString());
+            assertTrue(find(sheet,"个人").isSelected());
+            assertNotNull(find(sheet,"分类（模型建议）"));
+            find(sheet,"科研").performClick();
+            assertNotNull(find(sheet,"分类（手动选择）"));
+            find(sheet,"添加").performClick();
+            File store=new File(app.getFilesDir(),"task-data.zip");
+            waitFor(() -> app.available() && store.isFile());
+            try(FileInputStream input=new FileInputStream(store)) {
+                TaskData data=TaskData.readStored(input).data;
+                assertEquals(1,data.tasks.size());
+                assertEquals("research",data.categoryId(data.tasks.get(0).getAsJsonObject()));
+                assertTrue(data.tasks.get(0).getAsJsonObject().get("CategoryFeedback").getAsLong()>0);
+            }
+            clipboard.setPrimaryClip(ClipData.newPlainText("msg","明早9点提醒我带麦片"));
+            paste.performClick();
+            sheet=preview();
+            assertTrue(find(sheet,"科研").isSelected());
+            assertNotNull(find(sheet,"分类（个性化建议）"));
+            find(sheet,"取消").performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+        }
+    }
+
+    private static String breakfastHistory(MainActivity app) throws Exception {
+        TaskData data=TaskData.empty();
+        Profiles profiles=new Profiles(data);
+        String breakfast=profiles.addCategory("早餐","#FAEADB").id;
+        JsonObject previous=data.addTask(null,"带麦片",null,0);
+        profiles.setCategory(previous,breakfast);
+        previous.addProperty("CategoryFeedback",System.currentTimeMillis());
+        try (FileOutputStream out=new FileOutputStream(new File(app.getFilesDir(),"task-data.zip"))) {
+            data.writeStored(out,null);
+        }
+        return breakfast;
+    }
+
+    @Test public void coldShareUsesStoredCustomCategoryBeforeShowingPreview() throws Exception {
+        Intent in = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,"明晚6点带麦片");
+        try(ActivityController<MainActivity> activity=Robolectric.buildActivity(MainActivity.class,in)) {
+            MainActivity app=activity.get();
+            app.setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+            breakfastHistory(app);
+            activity.setup();
+            View sheet=preview();
+            assertTrue(find(sheet,"早餐").isSelected());
+            assertNotNull(find(sheet,"分类（个性化建议）"));
+            find(sheet,"取消").performClick();
+            waitFor(app::isFinishing);
+        }
+    }
+
+    @Test public void droppedAndTypedTextUseStoredCustomCategoryWithoutTrainingOnSuggestion() throws Exception {
+        try(ActivityController<MainActivity> activity=Robolectric.buildActivity(MainActivity.class)) {
+            MainActivity app=activity.get();
+            app.setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+            String breakfast=breakfastHistory(app);
+            activity.setup();
+            waitFor(app::available);
+            assertTrue(app.receiveText("明晚6点带麦片"));
+            View sheet=preview();
+            assertTrue(find(sheet,"早餐").isSelected());
+            assertNotNull(find(sheet,"分类（个性化建议）"));
+            find(sheet,"取消").performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            app.quickTask();
+            View entry=preview();
+            Dialog prompt=ShadowDialog.getLatestDialog();
+            ((EditText)find(entry,"快速添加任务")).setText("明天上午8点带麦片");
+            find(entry,"添加").performClick();
+            waitFor(() -> !prompt.isShowing() && app.available());
+            try(FileInputStream input=app.openFileInput("task-data.zip")) {
+                TaskData data=TaskData.readStored(input).data;
+                assertEquals(2,data.tasks.size());
+                JsonObject fresh=data.tasks.get(0).getAsJsonObject();
+                assertEquals(breakfast,data.categoryId(fresh));
+                assertEquals(-1L,fresh.get("CategoryFeedback").getAsLong());
+            }
+        }
+    }
+
+    @Test public void typedReminderSavesOnceFromKeyboardAndRejectsDuplicates() throws Exception {
+        try(ActivityController<MainActivity> activity=Robolectric.buildActivity(MainActivity.class)) {
+            MainActivity app=activity.get();
+            app.setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+            activity.setup();
+            waitFor(app::available);
+            app.getSystemService(ClipboardManager.class).clearPrimaryClip();
+            View button=find(app.getWindow().getDecorView(),"粘贴/快速添加");
+            File store=new File(app.getFilesDir(),"task-data.zip");
+            String text="明晚6点提醒我带麦片";
+            button.performClick();
+            View sheet=preview();
+            Dialog prompt=ShadowDialog.getLatestDialog();
+            EditText input=(EditText)find(sheet,"快速添加任务");
+            View add=find(sheet,"添加");
+            for (String invalid : new String[]{"  ","明晚6点","明天6点带麦片","明天上午9点或下午3点带麦片"}) {
+                input.setText(invalid);
+                input.setError(null);
+                add.performClick();
+                waitFor(() -> input.getError()!=null && add.isEnabled());
+                assertTrue(prompt.isShowing());
+                assertFalse(store.exists());
+            }
+            input.setText(text);
+            input.onEditorAction(EditorInfo.IME_ACTION_DONE);
+            add.performClick();
+            waitFor(() -> !prompt.isShowing() && app.available() && store.isFile());
+            try (FileInputStream stream=new FileInputStream(store)) {
+                TaskData saved=TaskData.readStored(stream).data;
+                assertEquals(1,saved.tasks.size());
+                JsonObject item=saved.tasks.get(0).getAsJsonObject();
+                assertEquals("带麦片",NoticeDraft.text(item,"Title"));
+                assertEquals(text,NoticeDraft.text(item,"SourceText"));
+                assertEquals(java.time.LocalDate.now().plusDays(1).toString(),TaskData.dueDate(item));
+                assertEquals("18:00",NoticeDraft.text(item,"DueTime"));
+                assertTrue(NoticeDraft.enabled(item));
+                assertEquals("personal",saved.categoryId(item));
+                assertEquals(-1L,item.get("CategoryFeedback").getAsLong());
+            }
+            byte[] savedBytes=Files.readAllBytes(store.toPath());
+            button.performClick();
+            View duplicate=preview();
+            EditText again=(EditText)find(duplicate,"快速添加任务");
+            again.setText(text);
+            find(duplicate,"添加").performClick();
+            waitFor(() -> again.getError()!=null);
+            assertTrue(again.getError().toString().contains("相同"));
+            find(duplicate,"取消").performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertArrayEquals(savedBytes,Files.readAllBytes(store.toPath()));
+        }
+    }
+
+    @Test public void ordinaryNewCardInPinnedGroupOnlyTrainsAfterExplicitSelection() throws Exception {
+        try(ActivityController<MainActivity> activity=Robolectric.buildActivity(MainActivity.class)) {
+            MainActivity app=activity.get();
+            app.setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+            activity.setup();
+            waitFor(app::available);
+            View root=app.getWindow().getDecorView();
+            find(root,"科研").performLongClick();
+            waitFor(() -> app.available() && find(root,"科研 •") != null);
+            for (boolean explicit : new boolean[]{false,true}) {
+                if (explicit) find(root,"科研 •").performClick();
+                find(root,"添加任务").performClick();
+                View editor=preview();
+                assertTrue(find(editor,"科研").isSelected());
+                ((EditText)find(editor,"名称")).setText(explicit ? "手动选中" : "固定后默认选中");
+                find(editor,"添加").performClick();
+                waitFor(app::available);
+                try(FileInputStream input=app.openFileInput("task-data.zip")) {
+                    TaskData data=TaskData.readStored(input).data;
+                    JsonObject item=data.tasks.get(0).getAsJsonObject();
+                    assertEquals("research",data.categoryId(item));
+                    long mark=item.get("CategoryFeedback").getAsLong();
+                    if (explicit) assertTrue(mark>0); else assertEquals(-1L,mark);
+                }
+            }
+        }
+    }
+
+    @Test public void selectedCategoryWinsForPasteAndTypedUntimedTask() throws Exception {
+        try(ActivityController<MainActivity> activity=Robolectric.buildActivity(MainActivity.class)) {
+            MainActivity app=activity.get();
+            app.setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+            activity.setup();
+            waitFor(app::available);
+            View root=app.getWindow().getDecorView();
+            find(root,"科研").performClick();
+            app.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("msg","买牛奶"));
+            View button=find(root,"粘贴/快速添加");
+            button.performClick();
+            View sheet=preview();
+            assertEquals("买牛奶",((EditText)find(sheet,"名称")).getText().toString());
+            assertTrue(find(sheet,"科研").isSelected());
+            find(sheet,"取消").performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            File store=new File(app.getFilesDir(),"task-data.zip");
+            assertFalse(store.exists());
+            assertTrue(button.performLongClick());
+            View entry=preview();
+            Dialog prompt=ShadowDialog.getLatestDialog();
+            EditText input=(EditText)find(entry,"快速添加任务");
+            assertEquals("",input.getText().toString());
+            input.setText("带麦片");
+            View add=find(entry,"添加");
+            add.performClick();
+            add.performClick();
+            waitFor(() -> !prompt.isShowing() && app.available() && store.isFile());
+            try (FileInputStream stream=new FileInputStream(store)) {
+                TaskData saved=TaskData.readStored(stream).data;
+                assertEquals(1,saved.tasks.size());
+                JsonObject item=saved.tasks.get(0).getAsJsonObject();
+                assertEquals("带麦片",NoticeDraft.text(item,"Title"));
+                assertNull(TaskData.dueDate(item));
+                assertFalse(NoticeDraft.enabled(item));
+                assertEquals("research",saved.categoryId(item));
+                assertTrue(item.get("CategoryFeedback").getAsLong()>0);
+            }
         }
     }
 
@@ -335,7 +591,7 @@ public final class TextCaptureTest {
             assertNotNull(find(board,"松开识别"));
             assertTrue(board.dispatchDragEvent(drag(android.view.DragEvent.ACTION_DROP,text)));
             board.dispatchDragEvent(drag(android.view.DragEvent.ACTION_DRAG_ENDED,text));
-            assertNotNull(find(board,"粘贴添加"));
+            assertNotNull(find(board,"粘贴/快速添加"));
             View sheet=preview();
             assertEquals(TEXT, ((EditText)find(sheet,"消息原文")).getText().toString());
             find(sheet,"取消").performClick();

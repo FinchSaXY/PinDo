@@ -53,16 +53,14 @@ final class CardEditor {
 
     CardEditor(MainActivity owner, TaskData data, String taskId, String parentId, String categoryId,
             String filter, Consumer<Consumer<TaskData>> save, Runnable onClose) {
-        this(owner, data, taskId, parentId, categoryId, filter, save, onClose, null);
+        this(owner, new CardDraft(data, taskId, parentId, categoryId, filter), save, onClose, null);
     }
 
-    CardEditor(MainActivity owner, TaskData data, String taskId, String parentId, String categoryId,
-            String filter, Consumer<Consumer<TaskData>> save, Runnable onClose, NoticeParser.Result result) {
+    CardEditor(MainActivity owner, CardDraft draft, Consumer<Consumer<TaskData>> save,
+            Runnable onClose, NoticeParser.Result result) {
         this.owner = owner;
         this.save = save;
         this.onClose = onClose;
-        CardDraft draft = new CardDraft(data, taskId, parentId, categoryId, filter);
-        if (result != null) NoticeDraft.fill(draft, result);
         root = new Page(null, draft, result);
     }
 
@@ -180,10 +178,14 @@ final class CardEditor {
     }
 
     private LinearLayout caption(LinearLayout panel, String label) {
+        return caption(panel, text(label, 13, MUTED, true));
+    }
+
+    private LinearLayout caption(LinearLayout panel, TextView label) {
         LinearLayout header = row();
         header.setPadding(0, dp(7), 0, dp(3));
         header.setMinimumHeight(dp(34));
-        header.addView(text(label, 13, MUTED, true), stretch());
+        header.addView(label, stretch());
         panel.addView(header);
         return header;
     }
@@ -209,6 +211,7 @@ final class CardEditor {
         final EditText title, note;
         final EditText clock, place, source;
         final TextView reminder;
+        final TextView categoryCaption = text("分类", 13, MUTED, true);
         final boolean capture;
         int lead;
         boolean remind, automatic, committed;
@@ -267,7 +270,8 @@ final class CardEditor {
             if (!capture) fields.addView(choices);
 
             if (!draft.step) {
-                caption(choices, "分类").addView(action("＋ 新分类", Color.TRANSPARENT, ACCENT, this::newCategory));
+                caption(choices, categoryCaption)
+                        .addView(action("＋ 新分类", Color.TRANSPARENT, ACCENT, this::newCategory));
                 choices.addView(categories);
             }
             caption(choices, "优先级");
@@ -384,6 +388,7 @@ final class CardEditor {
             JsonObject item = draft.task();
             Profiles.Option category = profiles.category(item);
             Profiles.Option status = profiles.status(item);
+            if (capture) categoryCaption.setText("分类（" + draft.categoryOrigin().label + "）");
             if (!draft.step) drawChoices(categories, profiles.categories(), category.id, draft::setCategory);
             JsonArray steps = TaskData.children(item);
             if (steps.size() == 0) {
