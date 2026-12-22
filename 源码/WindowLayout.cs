@@ -35,6 +35,10 @@ namespace DeskCard
         [DataMember(EmitDefaultValue = false)]
         internal bool DisableRightClick { get; set; }
 
+        // Local to this board and computer. Older layouts have no muted categories.
+        [DataMember(EmitDefaultValue = false)]
+        internal int MutedReminders { get; set; }
+
         internal WindowLayout(double left, double top, double width, double height)
             : this(left, top, width, height, null, null)
         {
@@ -82,7 +86,8 @@ namespace DeskCard
             return other != null && Left == other.Left && Top == other.Top && Width == other.Width &&
                 Height == other.Height && RestoreTop == other.RestoreTop && RestoreHeight == other.RestoreHeight &&
                 String.Equals(BoardTitle, other.BoardTitle, StringComparison.Ordinal) &&
-                BackgroundTransparency == other.BackgroundTransparency && DisableRightClick == other.DisableRightClick;
+                BackgroundTransparency == other.BackgroundTransparency && DisableRightClick == other.DisableRightClick &&
+                MutedReminders == other.MutedReminders;
         }
 
         private static bool IsFinite(double value)

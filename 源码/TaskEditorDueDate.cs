@@ -17,6 +17,7 @@ namespace DeskCard
             private readonly CheckBox today;
             private bool settingDate;
             public event Action Cleared;
+            internal event Action DateChanged;
 
             public DueDateInput(DateTime? initialDate)
             {
@@ -96,7 +97,7 @@ namespace DeskCard
                 return false;
             }
 
-            private bool ReadDate(out DateTime? date)
+            internal bool ReadDate(out DateTime? date)
             {
                 date = null;
                 string year = fields[0].Text;
@@ -227,6 +228,7 @@ namespace DeskCard
                 today.IsChecked = ReadDate(out value) && value == DateTime.Today;
                 settingDate = false;
                 ShowError(false);
+                if (DateChanged != null) DateChanged();
             }
 
             private void ShowError(bool visible)

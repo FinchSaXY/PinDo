@@ -967,7 +967,7 @@ namespace DeskCard
             return template;
         }
 
-        private static ControlTemplate CreateTodayTemplate()
+        internal static ControlTemplate CreateTodayTemplate()
         {
             var row = new FrameworkElementFactory(typeof(StackPanel));
             row.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);

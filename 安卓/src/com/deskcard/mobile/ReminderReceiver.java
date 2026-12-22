@@ -13,14 +13,20 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import java.time.DateTimeException;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
 
 public final class ReminderReceiver extends BroadcastReceiver {
     private static final String CHANNEL = "task_alerts";
     private static final String ENABLED = "phone_alerts";
+    private static final String LEVELS = "alert_types";
+    static final int MEETINGS = 1, TIMED = 2, OVERDUE = 4, ALL = MEETINGS | TIMED | OVERDUE;
 
     @Override public void onReceive(Context context, Intent intent) {
         PendingResult pending = goAsync();
@@ -31,43 +37,99 @@ public final class ReminderReceiver extends BroadcastReceiver {
         return context.getSharedPreferences("phone_reminders", Context.MODE_PRIVATE);
     }
 
-    static boolean enabled(Context context) { return prefs(context).getBoolean(ENABLED, false); }
-    static void enable(Context context, boolean value) {
-        prefs(context).edit().putBoolean(ENABLED, value).apply();
+    static int levels(Context context) {
+        SharedPreferences options = prefs(context);
+        return options.getBoolean(ENABLED, false) ? options.getInt(LEVELS, ALL) & ALL : 0;
+    }
+
+    static boolean enabled(Context context) { return levels(context) != 0; }
+    static void setLevels(Context context, int levels) {
+        prefs(context).edit().putBoolean(ENABLED, levels != 0).putInt(LEVELS, levels).apply();
         MainActivity.refreshAlerts(context, () -> {});
     }
 
     static final class Plan {
-        final TaskData data;
+        private static final long MINUTE = 60_000L;
         final Map<String,Long> seen = new HashMap<>();
         final Map<String,JsonObject> alerts = new HashMap<>();
+        final Set<String> overdue = new HashSet<>();
         long next = Long.MAX_VALUE;
 
         Plan(TaskData data, Map<String,?> previous, long now) {
-            this.data = data;
-            scan(data.tasks, previous, now);
+            this(data,previous,now,ALL);
         }
 
-        void scan(JsonArray tasks, Map<String,?> previous, long now) {
+        Plan(TaskData data, Map<String,?> previous, long now, int levels) {
+            // Keep marks across edits, completion and temporary category mutes.
+            for (Map.Entry<String,?> mark : previous.entrySet()) {
+                Object at = mark.getValue();
+                if (at instanceof Long && (Long) at >= now - 2 * 24 * 60 * MINUTE)
+                    seen.put(mark.getKey(),(Long) at);
+            }
+            if (levels != 0) scan(data,data.tasks,now,levels);
+        }
+
+        private static LocalDateTime periodEnd(String title, LocalDate day) {
+            Matcher period = NoticeParser.PERIOD.matcher(title);
+            if (period.find()) {
+                String word = period.group();
+                if (!period.find()) {
+                    switch (word) {
+                        case "早": case "早上": case "上午": return day.atTime(12,0);
+                        case "中午": return day.atTime(14,0);
+                        case "下午": return day.atTime(18,0);
+                        case "傍晚": return day.atTime(20,0);
+                        case "晚": case "晚上": return day.atTime(22,0);
+                    }
+                }
+            }
+            return day.plusDays(1).atTime(9,0);
+        }
+
+        private boolean ready(String key, long token, long when, long until, long now) {
+            if (now > until || Long.valueOf(token).equals(seen.get(key))) return false;
+            if (when > now) {
+                next = Math.min(next, when);
+                return false;
+            }
+            seen.put(key,token);
+            return true;
+        }
+
+        private void scan(TaskData data, JsonArray tasks, long now, int levels) {
             for (JsonElement entry : tasks) {
                 JsonObject item = entry.getAsJsonObject();
-                scan(TaskData.children(item), previous, now);
-                if (!NoticeDraft.enabled(item) || data.isDone(item)) continue;
+                scan(data,TaskData.children(item),now,levels);
                 String date = TaskData.dueDate(item);
+                if (date == null || data.isDone(item)) continue;
+                String title = NoticeDraft.text(item,"Title");
+                int lead = NoticeDraft.lead(item);
+                boolean meeting = NoticeParser.reminderEvent(title,NoticeDraft.text(item,"SourceText"),lead);
+                String id = NoticeDraft.text(item,"Id");
                 String clock = NoticeDraft.text(item, "DueTime");
-                if (date == null || !clock.matches("[0-9]{2}:[0-9]{2}")) continue;
-                long start;
+                long check;
                 try {
-                    start = LocalDateTime.parse(date + "T" + clock).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+                    if (clock.isEmpty()) {
+                        if (meeting || (levels & OVERDUE) == 0) continue;
+                        check = periodEnd(title,LocalDate.parse(date)).atZone(ZoneId.systemDefault())
+                                .toInstant().toEpochMilli();
+                    } else {
+                        if (!NoticeDraft.enabled(item) || !clock.matches("[0-9]{2}:[0-9]{2}")) continue;
+                        long start = LocalDateTime.parse(date + "T" + clock).atZone(ZoneId.systemDefault())
+                                .toInstant().toEpochMilli();
+                        check = start + 30 * MINUTE;
+                        // Preserve legacy id/start marks. Never replay a meeting after its start minute.
+                        if ((levels & (meeting ? MEETINGS : TIMED)) != 0 &&
+                                ready(id,start,start - lead * MINUTE,
+                                        meeting ? start + MINUTE - 1 : check,now))
+                            alerts.put(id,item);
+                    }
                 } catch (DateTimeException invalid) { continue; }
-                String id = NoticeDraft.text(item, "Id");
-                if (now > start + 30 * 60_000L) continue;
-                if (Long.valueOf(start).equals(previous.get(id))) { seen.put(id,start); continue; }
-                long when = start - NoticeDraft.lead(item) * 60_000L;
-                if (when > now) next = Math.min(next, when);
-                else {
-                    seen.put(id, start);
-                    alerts.put(id, item);
+                if (!meeting && (levels & OVERDUE) != 0 &&
+                        ready("overdue:" + id,check,check,check + 120 * MINUTE,now)) {
+                    // A delayed alarm may reach both stages at once. Show just the overdue one.
+                    overdue.add(id);
+                    alerts.put(id,item);
                 }
             }
         }
@@ -82,12 +144,13 @@ public final class ReminderReceiver extends BroadcastReceiver {
             if (alarm == null || notifications == null) return;
             PendingIntent trigger = PendingIntent.getBroadcast(context, 1, new Intent(context, ReminderReceiver.class),
                     PendingIntent.FLAG_IMMUTABLE);
-            if (!enabled(context) || !notifications.areNotificationsEnabled()) {
+            int levels = levels(context);
+            if (levels == 0 || !notifications.areNotificationsEnabled()) {
                 alarm.cancel(trigger);
                 return;
             }
             SharedPreferences marks = context.getSharedPreferences("delivered_reminders", Context.MODE_PRIVATE);
-            Plan plan = new Plan(data, marks.getAll(), System.currentTimeMillis());
+            Plan plan = new Plan(data, marks.getAll(), System.currentTimeMillis(),levels);
             if (plan.next == Long.MAX_VALUE) alarm.cancel(trigger);
             else alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, plan.next, trigger);
 
@@ -104,7 +167,8 @@ public final class ReminderReceiver extends BroadcastReceiver {
                 for (Map.Entry<String,JsonObject> alert : plan.alerts.entrySet()) {
                     JsonObject item = alert.getValue();
                     String place = NoticeDraft.text(item,"Location");
-                    String body = TaskData.dueDate(item) + " " + NoticeDraft.text(item,"DueTime")
+                    String body = (plan.overdue.contains(alert.getKey()) ? "仍未完成 · " : "")
+                            + (TaskData.dueDate(item) + " " + NoticeDraft.text(item,"DueTime")).trim()
                             + (place.isEmpty() ? "" : " · " + place);
                     notifications.notify(alert.getKey(), 1, new Notification.Builder(context, CHANNEL)
                         .setSmallIcon(icon).setContentTitle(NoticeDraft.text(item,"Title"))

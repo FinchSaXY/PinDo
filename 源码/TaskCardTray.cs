@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Text;
 using System.Windows.Forms;
 
@@ -86,15 +87,16 @@ namespace DeskCard
 
         // Keep room for the venue even for a long event title. The time is always
         // the event's start, not when the notification was posted.
-        internal static string ReminderText(List<TaskItem> due)
+        internal static string ReminderText(ReminderBatch due)
         {
             var message = new StringBuilder();
-            foreach (TaskItem task in due)
+            foreach (TaskItem task in due.Scheduled.Concat(due.Overdue))
             {
                 string day = task.DueDate.HasValue && task.DueDate.Value.Date != DateTime.Today
                     ? task.DueDate.Value.ToString("M月d日 ") : "";
                 string place = String.IsNullOrWhiteSpace(task.Location) ? "" : " · " + ShortText(task.Location, 42);
-                string prefix = day + task.DueTime + "  ";
+                string prefix = (due.Overdue.Contains(task) ? "仍未完成 · " : "") + day +
+                    (String.IsNullOrEmpty(task.DueTime) ? "" : task.DueTime + "  ");
                 string line = prefix + ShortText(task.Title, 104 - prefix.Length - place.Length) + place;
                 if (message.Length + line.Length > 225)
                 {
@@ -107,10 +109,12 @@ namespace DeskCard
             return message.ToString();
         }
 
-        internal void Remind(List<TaskItem> due)
+        internal void Remind(ReminderBatch due)
         {
             if (disposed || due.Count == 0) return;
-            string heading = due.Count == 1 ? "PinDo · 任务提醒" : "PinDo · " + due.Count + " 项任务提醒";
+            string heading = due.Scheduled.Count == 0 ? "PinDo · " + due.Count + " 项任务仍未完成" :
+                due.Overdue.Count > 0 ? "PinDo · " + due.Scheduled.Count + " 项定时提醒，" + due.Overdue.Count + " 项未完成" :
+                due.Count == 1 ? "PinDo · 任务提醒" : "PinDo · " + due.Count + " 项任务提醒";
             notifyIcon.ShowBalloonTip(10000, heading, ReminderText(due), ToolTipIcon.Info);
         }
 

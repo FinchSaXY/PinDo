@@ -94,6 +94,8 @@ final class NoticeFocus {
             // Prefer a shorter subject actually present in both the announcement and its title.
             if (!work && name.length() >= 5 && heading.endsWith(name)
                     && name.matches(".*(?:年|培训|讲座|大会|会议|工作坊|论坛).*")) return name;
+            if (!selected.date.isEmpty() && selected.time.isEmpty() && selected.warning.isEmpty())
+                return NoticeParser.keepPeriod(heading,selected.source);
             return heading;
         }
         return name;
@@ -232,7 +234,8 @@ final class NoticeFocus {
                 }
             }
         }
-        NoticeParser.Result selected = NoticeParser.parseSingle(scope,now);
+        // The heading may be the only event cue in a notice with a separate "时间：明天下午".
+        NoticeParser.Result selected = NoticeParser.parseSingle(scope,now,heading,action || best.work);
         if (heading.isEmpty() && selected.title.equals(scope) && selected.title.length()>90) return null;
         String name = title(heading,selected,best.work);
         String inline = selected.location.equals(selected.title) ? "" : selected.location;

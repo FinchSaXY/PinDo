@@ -276,11 +276,14 @@ namespace DeskCard
                 // Normalizing a 4096-character source may expand compatibility
                 // characters. Fall back rather than parsing an overlong fragment.
                 if (scope.Length == 0 || scope.Length > MaxLength) return null;
-                var selected = ParseSingle(scope,now,out warning);
+                // A separate heading can be the only evidence that “时间：明天下午” is a meeting.
+                var selected = ParseSingle(scope,now,out warning,heading,action || best.Action);
                 selected.SourceText = source;
                 string inline = selected.Location ?? "";
                 if (inline == selected.Title) inline = "";
                 selected.Title = SubjectName(heading,selected.Title,best.Action);
+                if (heading.Length != 0 && selected.DueDate.HasValue && selected.DueTime == null && warning == "")
+                    selected.Title = KeepPeriod(selected.Title, BroadPeriod.Match(scope).Value);
                 if (heading.Length > 0 && warning == "未识别到任务内容，请填写标题") warning = "";
                 if (location == "") location = inline;
                 else if (inline != "" && !location.Contains(inline) && !inline.Contains(location)) severalPlaces = true;

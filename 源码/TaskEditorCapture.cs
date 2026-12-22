@@ -12,6 +12,7 @@ namespace DeskCard
     {
         private TextBox clockInput, contactInput, locationInput, sourceInput;
         private CheckBox reminderInput;
+        private TextBlock reminderHint;
         private ComboBox leadPicker;
         private readonly List<int> leadOptions = new List<int> { 0, 5, 10, 15, 30, 60 };
         private int SelectedLead { get { return leadOptions[Math.Max(0, leadPicker.SelectedIndex)]; } }
@@ -96,6 +97,16 @@ namespace DeskCard
             timing.Children.Add(reminderInput);
             timing.Children.Add(leadPicker);
             panel.Children.Add(CreateField("时刻与提醒（选填）", timing));
+            reminderHint = new TextBlock { Foreground = Muted, FontSize = 12, TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 5, 0, 0) };
+            panel.Children.Add(reminderHint);
+            dueDateInput.DateChanged += RefreshReminderHint;
+            titleInput.TextChanged += delegate { RefreshReminderHint(); };
+            clockInput.TextChanged += delegate { RefreshReminderHint(); };
+            reminderInput.Checked += delegate { RefreshReminderHint(); };
+            reminderInput.Unchecked += delegate { RefreshReminderHint(); };
+            leadPicker.SelectionChanged += delegate { RefreshReminderHint(); };
+            RefreshReminderHint();
 
             locationInput = DetailInput("地点", preview == null ? null : preview.Location, 256);
             var location = CreateField("地点（选填）", locationInput);
@@ -116,6 +127,8 @@ namespace DeskCard
             panel.Children.Add(pair);
 
             sourceInput = DetailInput("消息原文", preview.SourceText, QuickTaskParser.MaxLength);
+            sourceInput.TextChanged += delegate { RefreshReminderHint(); };
+            RefreshReminderHint();
             sourceInput.TextWrapping = TextWrapping.Wrap;
             sourceInput.AcceptsReturn = true;
             sourceInput.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
@@ -159,6 +172,34 @@ namespace DeskCard
             panel.Children.Add(row);
             panel.Children.Add(sourceInput);
             panel.Children.Add(feedback);
+        }
+
+        // The task checkbox controls a saved clock. A date-only follow-up is
+        // governed by this board's local preferences and leaves the clock blank.
+        private void RefreshReminderHint()
+        {
+            reminderHint.Visibility = Visibility.Collapsed;
+            DateTime? day;
+            if (!dueDateInput.ReadDate(out day) || !day.HasValue || FieldText(titleInput) == null) return;
+            string clock = FieldText(clockInput);
+            if (clock != null)
+            {
+                DateTime parsed;
+                if (reminderInput.IsChecked != true || !DateTime.TryParseExact(clock.Replace('：', ':'), "H:mm",
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out parsed)) return;
+                clock = parsed.ToString("HH:mm", CultureInfo.InvariantCulture);
+            }
+            Window board = Owner;
+            while (board is TaskEditor) board = board.Owner;
+            var options = board is TaskCardWindow ? ((TaskCardWindow)board).LocalReminders : ReminderOptions.All;
+            var draft = new TaskItem { Title = titleInput.Text.Trim(), DueDate = day, DueTime = clock,
+                SourceText = FieldText(sourceInput), ReminderEnabled = clock != null, ReminderLeadMinutes = SelectedLead };
+            var plan = new TaskReminders.Plan(draft, options);
+            string hint = clock != null && !plan.Start.HasValue ? "本机已关闭此类定时提醒。" : "";
+            if (plan.FollowUp.HasValue) hint += plan.FollowUpLabel;
+            if (hint.Length == 0) return;
+            reminderHint.Text = hint;
+            reminderHint.Visibility = Visibility.Visible;
         }
 
         private void ReparseSource(TextBlock feedback)

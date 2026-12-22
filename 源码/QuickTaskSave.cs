@@ -58,8 +58,10 @@ namespace DeskCard
 
             string when = item.DueDate.HasValue ? item.DueDate.Value.ToString("M月d日") : "";
             if (!String.IsNullOrEmpty(item.DueTime)) when += " " + item.DueTime;
-            if (item.ReminderEnabled && item.ReminderLeadMinutes > 0)
-                when += " · 提前" + item.ReminderLeadMinutes + "分钟提醒";
+            var plan = new TaskReminders.Plan(item, reminderOptions);
+            if (plan.Start.HasValue) when += " · " + TaskReminders.LeadLabel(TaskReminders.Lead(item));
+            else if (item.ReminderEnabled) when += " · 本机无定时提醒";
+            if (plan.FollowUp.HasValue) when += "\n" + plan.FollowUpLabel;
             if (!String.IsNullOrWhiteSpace(item.Location))
                 when = String.IsNullOrWhiteSpace(when) ? item.Location : when + "\n" + item.Location;
             string detail = String.IsNullOrEmpty(warning) ? when : (when + "  " + warning).Trim();

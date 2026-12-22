@@ -96,6 +96,8 @@ public class BoardUiTest {
     }
 
     @Test public void narrowBoardPersistsAppearanceAndPinsAndFiltersRows() throws Exception {
+        // A previous Robolectric fixture can leave a session pointing to its deleted files directory.
+        org.robolectric.util.ReflectionHelpers.setStaticField(MainActivity.class, "sharedSession", null);
         try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class)) {
             MainActivity app = activity.get();
             app.setTheme(android.R.style.Theme_Material_Light_NoActionBar);

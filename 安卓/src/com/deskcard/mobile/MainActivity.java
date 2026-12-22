@@ -74,6 +74,7 @@ public final class MainActivity extends Activity {
     private boolean externalCapture, savingCapture;
     private AlertDialog profilePrompt;
     private static final int EDIT_IMAGE = 2218;
+    private int requestedLevels;
 
     private AlertDialog replacementPrompt;
     private AlertDialog syncPrompt;
@@ -93,6 +94,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedState) {
         super.onCreate(savedState);
+        if (savedState != null) requestedLevels = savedState.getInt("requestedLevels");
         Intent incoming = getIntent();
         externalCapture = incoming != null && TextCapture.accepts(incoming.getAction());
         if (externalCapture) {
@@ -121,6 +123,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle out) {
         if (externalCapture) out.putBoolean("captureSubmitted", savingCapture);
+        out.putInt("requestedLevels",requestedLevels);
         super.onSaveInstanceState(out);
     }
 
@@ -264,32 +267,82 @@ public final class MainActivity extends Activity {
     }
 
     void phoneReminders() {
-        boolean enabled = ReminderReceiver.enabled(this);
-        new AlertDialog.Builder(this).setTitle("手机提醒")
-            .setMessage("仅提醒已设置日期、时刻且启用提醒的任务。通知显示任务名、时刻和地点。系统省电或后台限制可能造成延迟。关闭手机提醒不影响电脑。")
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        fields.setPadding(dp(20),dp(12),dp(20),dp(4));
+        LinearLayout presets = new LinearLayout(this);
+        fields.addView(presets);
+        int current = ReminderReceiver.levels(this);
+        CheckBox meetings = reminderChoice(fields,"会议与活动", "按原提醒时间通知一次，开始后不再催。",
+                (current & ReminderReceiver.MEETINGS) != 0);
+        CheckBox timed = reminderChoice(fields,"普通任务定时提醒", "按任务设置提前或到点提醒。",
+                (current & ReminderReceiver.TIMED) != 0);
+        CheckBox overdue = reminderChoice(fields,"未完成超时提醒", "上午任务中午检查，下午任务 18:00 检查。有时刻的任务到点 30 分钟后检查，只有日期的次日 09:00 检查。未完成才提醒一次。",
+                (current & ReminderReceiver.OVERDUE) != 0);
+        java.util.function.IntConsumer select = levels -> {
+            meetings.setChecked((levels & ReminderReceiver.MEETINGS) != 0);
+            timed.setChecked((levels & ReminderReceiver.TIMED) != 0);
+            overdue.setChecked((levels & ReminderReceiver.OVERDUE) != 0);
+        };
+        reminderPreset(presets,"全部开启",() -> select.accept(ReminderReceiver.ALL));
+        reminderPreset(presets,"仅会议",() -> select.accept(ReminderReceiver.MEETINGS));
+        reminderPreset(presets,"全部关闭",() -> select.accept(0));
+        TextView hint = label("只影响这台手机。系统省电设置可能延迟通知。",12,MUTED);
+        hint.setPadding(0,dp(12),0,0);
+        fields.addView(hint);
+        ScrollView form = new ScrollView(this);
+        form.addView(fields);
+        new AlertDialog.Builder(this).setTitle("手机提醒").setView(form)
             .setNegativeButton("取消", null)
-            .setPositiveButton(enabled ? "关闭手机提醒" : "开启手机提醒", (dialog,which) -> {
-                if (!enabled && Build.VERSION.SDK_INT >= 33 &&
+            .setPositiveButton("保存", (dialog,which) -> {
+                requestedLevels = (meetings.isChecked() ? ReminderReceiver.MEETINGS : 0)
+                        | (timed.isChecked() ? ReminderReceiver.TIMED : 0)
+                        | (overdue.isChecked() ? ReminderReceiver.OVERDUE : 0);
+                if (requestedLevels != 0 && Build.VERSION.SDK_INT >= 33 &&
                         checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                     requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 303);
-                } else togglePhone(!enabled);
+                } else savePhoneReminders(requestedLevels);
             }).show();
     }
 
-    private void togglePhone(boolean enabled) {
-        if (enabled && !getSystemService(android.app.NotificationManager.class).areNotificationsEnabled()) {
+    private void reminderPreset(LinearLayout row, String title, Runnable pick) {
+        Button preset = button(title,false);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1);
+        if (row.getChildCount() > 0) size.leftMargin = dp(4);
+        preset.setTextSize(13);
+        preset.setPadding(dp(2),dp(4),dp(2),dp(4));
+        row.addView(preset,size);
+        preset.setOnClickListener(view -> pick.run());
+    }
+
+    private CheckBox reminderChoice(LinearLayout fields, String title, String hint, boolean checked) {
+        CheckBox choice = new CheckBox(this);
+        choice.setText(title);
+        choice.setTextSize(16);
+        choice.setTextColor(INK);
+        choice.setMinHeight(dp(48));
+        choice.setChecked(checked);
+        fields.addView(choice);
+        TextView detail = label(hint,13,MUTED);
+        detail.setPadding(dp(32),0,0,dp(4));
+        fields.addView(detail);
+        return choice;
+    }
+
+    private void savePhoneReminders(int levels) {
+        if (levels != 0 && !getSystemService(android.app.NotificationManager.class).areNotificationsEnabled()) {
             Toast.makeText(this, "请先在系统设置中允许 PinDo 通知", Toast.LENGTH_LONG).show();
             return;
         }
-        ReminderReceiver.enable(this, enabled);
-        Toast.makeText(this, enabled ? "已开启手机提醒" : "已关闭手机提醒", Toast.LENGTH_SHORT).show();
+        ReminderReceiver.setLevels(this,levels);
+        Toast.makeText(this, levels == 0 ? "已关闭手机提醒" : "已保存手机提醒", Toast.LENGTH_SHORT).show();
     }
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
-        if (request == 303) togglePhone(results.length > 0 &&
-            results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
+        if (request == 303) savePhoneReminders(results.length > 0 &&
+            results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED ? requestedLevels : 0);
     }
 
     @Override

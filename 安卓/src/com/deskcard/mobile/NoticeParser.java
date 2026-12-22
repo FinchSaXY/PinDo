@@ -28,7 +28,10 @@ final class NoticeParser {
             "([^,。;:!?]{4,120}?)的通知|(?:(?:会议|讲座|培训|活动|报告)?(?:主题|名称|题目|标题) *: *)?" +
             "([^,。;:!?]{4,120}?))(?= *[,;。]* *(?:活动|会议|培训|讲座|报告|上课|授课)?(?:时间|日期|地点) *:)");
     static final Pattern TIME = Pattern.compile(
-            "(?:(凌晨|早上?|上午|中午|下午|傍晚|晚上?)|(?<![0-9])) *(?:大概|大约|约莫)? *(" + NUMBER +
+            // "查一点资料" is a quantity. An explicit period still allows "下午一点材料截止".
+            "(?:(凌晨|早上?|上午|中午|下午|傍晚|晚上?)|(?<![0-9])(?! *(?:一点 *(?:资料|材料)|[一二两三四五六七八九十1-9]点 *改进措施))" +
+            "(?!(?<=[带看买吃读加喝留查找做写学拿])一点(?!半|前|后|钟|分|左右|[一三]刻|[0-9零〇一二三四五六七八九十])))" +
+            " *(?:大概|大约|约莫)? *(" + NUMBER +
             ")(?::([0-9]{2})(?![0-9])时?|[点时](?!间|候|时间|意见|建议|要求|问题|注意|说明|内容|钟后)" +
             "(?:(半|一刻|三刻)|(" + NUMBER + ")分|([0-9]{1,2}|[一二三四五]?十[一二三四五六七八九]?|[零〇][一二三四五六七八九])|钟)?)(?:左右|前后)?");
     static final Pattern PERIOD = Pattern.compile("早上|上午|中午|下午(?!茶)|傍晚|晚上|(?<=[今明])[早晚]");
@@ -37,9 +40,15 @@ final class NoticeParser {
     private static final Pattern RELATIVE = Pattern.compile("(?<![0-9])(半|" + NUMBER + ")(?:个)?(小时|分钟)后");
     private static final Pattern CANCEL = Pattern.compile("取消|推迟|改期|延期|暂缓|延后|\\?|是否|能否|不再|无需|不能|不要|不必|不参加|不出席|勿参加");
     private static final Pattern ACTION = Pattern.compile("筹备|准备|整理|联系|确认|撰写|起草|提交|报送|报名|发送|携带");
-    private static final Pattern EVENT = Pattern.compile("会议(?!室)|开会|大会|例会|周会|晨会|早会|班会|组会|年会|支委会|座谈|研讨|报告会|交流会|分享会|宣讲会|动员会|答辩|说明会|启动会|评审会|协调会|讨论会|见面会|推进会|碰头会|汇报会|工作会|进度会|培训|讲座|党课|公开课|研修班|工作坊|论坛");
+    private static final Pattern EVENT = Pattern.compile("会议(?!室)|开个?会|(?<!无需|不能|不要|不必)参会(?=$|[ ,;。.!，；！])|大会|例会|周会|晨会|早会|班会|组会|年会|支委会|院务会|校务会|教研会|家长会|座谈|研讨|报告会|交流会|分享会|宣讲会|动员会|答辩|说明会|启动会|评审会|协调会|讨论会|见面会|推进会|碰头会|汇报会|工作会|进度会|培训|讲座|党课|公开课|研修班|工作坊|论坛");
+    private static final Pattern EVENT_TASK = Pattern.compile(
+            "(?:处理|核对|更新|修改|安排|通知|筹划|(?<![研开])发)[^,;。:]{0,8}(?:会议|开会|例会|培训|讲座)" +
+            "|(?:会议|培训|讲座)(?:邀请|通知(?! *:)|名单|记录|PPT)|参会名单", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ATTEND = Pattern.compile("参加|出席|召开|举行|举办");
     private static final Pattern EVENT_CONTEXT = Pattern.compile("(?:会议|讲座|培训)(?:主题|名称|题目|时间|地点)|召开[^，。；,;]{1,50}会");
-    private static final Pattern OTHER = Pattern.compile("取消|延期|改期|截止|之前|会前|会后|报名|提交|上交|交付|填报|报送|上传|发送|转发|打印|整理|预约|预订|准备|撰写|起草|制作|材料|资料|纪要|记录表|发言稿|申请表|回执|请假|总结报告");
+    private static final Pattern EVENT_PROGRAM = Pattern.compile(
+            "(?:会议|培训|讲座|报告|上课|授课|活动)(?:时间|主题|题目)|(?:召开|举办|举行)[^，。；,;\\n]{1,50}(?:会|讲座|培训|工作坊)");
+    private static final Pattern OTHER = Pattern.compile("取消|延期|改期|截止|之前|会前|会后|报名|提交|上交|交付|填报|报送|上传|发送|转发|打印|整理|预约|预订|准备|撰写|起草|制作|材料(?!科学)|资料|纪要|记录表|发言稿|申请表|回执|请假|总结报告");
     private static final Pattern MEETING = Pattern.compile("(?:召开|举行|举办|参加|出席|进行|开个|开一次) *([^,;。.!?:、()]{1,48}?会) *(?=$|[,;。.!(])");
 
     static final class Result {
@@ -48,6 +57,11 @@ final class NoticeParser {
         final int leadMinutes;
 
         private Result(String source, String title, LocalDate date, LocalTime time, String location, String warning) {
+            this(source,title,date,time,location,warning,false);
+        }
+
+        private Result(String source, String title, LocalDate date, LocalTime time, String location,
+                       String warning, boolean estimatedEvent) {
             this.source = source;
             this.evidence = "";
             String candidate = title.isEmpty() ? NoticeFieldModel.normalize(source) : title;
@@ -61,7 +75,7 @@ final class NoticeParser {
             this.location = location;
             this.warning = warning.trim();
             reminderEnabled = !this.time.isEmpty() && !CANCEL.matcher(source).find();
-            leadMinutes = !reminderEnabled || OTHER.matcher(candidate).find() ? 0 :
+            leadMinutes = !reminderEnabled ? 0 : estimatedEvent ? 15 : OTHER.matcher(candidate).find() ? 0 :
                     EVENT_CONTEXT.matcher(source).find() ? 15 : defaultLead(candidate);
         }
 
@@ -83,6 +97,32 @@ final class NoticeParser {
     static int defaultLead(String title) {
         return title != null && EVENT.matcher(title).find() && !OTHER.matcher(title).find()
                 && !CANCEL.matcher(title).find() ? 15 : 0;
+    }
+
+    private static boolean estimateEvent(String title) {
+        String main = title.split("[,;。] *请?(?:携带|带好|带上)",2)[0];
+        return !ACTION.matcher(main).find() && !OTHER.matcher(main).find() && !CANCEL.matcher(main).find()
+                && (!EVENT_TASK.matcher(main).find() || ATTEND.matcher(main).find())
+                && (EVENT.matcher(main).find() || EVENT_CONTEXT.matcher(main).find());
+    }
+
+    // A short extracted title can lack the word 讲座. Explicit work in the title
+    // still wins over a meeting mentioned elsewhere in the source.
+    static boolean reminderEvent(String title, String source, int lead) {
+        if (estimateEvent(title)) return true;
+        if (ACTION.matcher(title).find() || EVENT_TASK.matcher(title).find()) return false;
+        return !OTHER.matcher(title).find() && (EVENT.matcher(title).find() || EVENT_CONTEXT.matcher(source).find())
+                || lead > 0 && EVENT_PROGRAM.matcher(source).find()
+                || title.matches("(?:参加|出席).{0,30}会");
+    }
+
+    // A concise model title or a separate heading can omit the only time cue.
+    static String keepPeriod(String title, String source) {
+        List<MatchResult> periods = matches(PERIOD,source);
+        if (periods.size() != 1) return title;
+        String word = periods.get(0).group();
+        if (word.length() == 1) word += "上";
+        return title.contains(word) ? title : word + title;
     }
 
     private static int number(String s) {
@@ -274,6 +314,10 @@ final class NoticeParser {
     }
 
     static Result parseSingle(String source, LocalDateTime now) {
+        return parseSingle(source, now, "", false);
+    }
+
+    static Result parseSingle(String source, LocalDateTime now, String heading, boolean work) {
         LocalDate today = now.toLocalDate();
         String normalized = NoticeFieldModel.normalize(source);
         String s = normalizeDates(normalized,today);
@@ -319,6 +363,7 @@ final class NoticeParser {
         String warning = "";
         List<MatchResult> periods = matches(PERIOD,s);
         MatchResult period = periods.isEmpty() ? null : periods.get(0);
+        boolean estimatedEvent = false;
         if (d != null && date == null) warning = "日期无效，请核对。";
         else if (period != null && (periods.size() > 1 || t != null && (period.start() < t.start() || period.end() > t.end()))) {
             warning = "时段和时刻有冲突，请核对。";
@@ -332,9 +377,21 @@ final class NoticeParser {
         } else if (UNCERTAIN.matcher(s).find() || period != null && d == null) {
             warning = "时刻不明确，请核对。";
         } else if (period != null) {
-            clock = LocalTime.of(approximateHour(period.group()), 0);
-            warning = "时刻按 " + clock.format(CLOCK) + " 估算，请核对。";
-            t = period;
+            String context = heading.isEmpty() ? s : heading + " " + s;
+            if (!work && estimateEvent(context)) {
+                estimatedEvent = true;
+                clock = LocalTime.of(approximateHour(period.group()), 0);
+                warning = "时刻按 " + clock.format(CLOCK) + " 估算，请核对。";
+                t = period;
+            } else {
+                // Retain the object of "发会议通知" even if the model only extracted "会议".
+                if (EVENT_TASK.matcher(s).find()) title = "";
+                if (!title.isEmpty()) title = keepPeriod(title,s);
+                else if (period.group().length() == 1) {
+                    // The date token consumes only 今/明 in 今晚 and 明早.
+                    s = s.substring(0,period.end()) + "上" + s.substring(period.end());
+                }
+            }
         }
         if (date != null && (clock == null ? date.isBefore(today) : date.atTime(clock).isBefore(now)))
             warning = "该时间已过，请核对。";
@@ -349,6 +406,6 @@ final class NoticeParser {
             title = cleanTitle(candidate);
             if (title.isEmpty()) warning = "未识别到任务内容，请填写名称。";
         }
-        return new Result(source,title,date,clock,location,warning);
+        return new Result(source,title,date,clock,location,warning,estimatedEvent);
     }
 }

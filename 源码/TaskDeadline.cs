@@ -157,8 +157,13 @@ namespace DeskCard
             };
             string clock = String.IsNullOrEmpty(item.DueTime) ? "" : " " + item.DueTime;
             string details = "到期日 " + dueDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + clock + " · " + deadline.Label;
-            if (clock != "" && !completed)
-                details += item.ReminderEnabled ? " · " + TaskReminders.LeadLabel(TaskReminders.Lead(item)) : " · 不提醒";
+            if (!completed)
+            {
+                var plan = new TaskReminders.Plan(item, reminderOptions);
+                if (plan.Start.HasValue) details += " · " + TaskReminders.LeadLabel(TaskReminders.Lead(item));
+                else if (clock != "") details += " · 本机无定时提醒";
+                if (plan.FollowUp.HasValue) details += "\n" + plan.FollowUpLabel;
+            }
             if (!completed && deadline.DaysRemaining > 0 && deadline.DaysTotal > 0)
                 details += String.Format(Chinese, " · 剩余 {0:P0}（{1}/{2} 天）",
                     deadline.FractionRemaining, deadline.DaysRemaining, deadline.DaysTotal);

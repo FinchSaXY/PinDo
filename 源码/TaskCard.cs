@@ -151,6 +151,8 @@ namespace DeskCard
         private readonly ScrollViewer scroll;
         private readonly DispatcherTimer dateTimer;
         private readonly TaskReminders reminders;
+        private ReminderOptions reminderOptions = ReminderOptions.All;
+        internal ReminderOptions LocalReminders { get { return reminderOptions; } }
         private readonly DispatcherTimer reminderTimer = new DispatcherTimer(DispatcherPriority.Background);
         private readonly DispatcherTimer windowLayoutTimer;
         private readonly Grid board;
@@ -413,10 +415,11 @@ namespace DeskCard
             settingsButton.Height = 27;
             settingsButton.Margin = new Thickness(0, 0, 3, 0);
             settingsButton.Padding = new Thickness(6, 0, 6, 0);
-            settingsButton.ToolTip = "分类、状态、背景、备份与迁移、坚果云同步";
+            settingsButton.ToolTip = "分类、状态、提醒、背景、备份与迁移、坚果云同步";
             var settingsMenu = Dropdown(settingsButton);
             AddMenuAction(settingsMenu, "分类设置", EditCategoryColors);
             AddMenuAction(settingsMenu, "状态管理", EditStatuses);
+            AddMenuAction(settingsMenu, "提醒设置", EditReminderSettings);
             AddBoardColorMenu(settingsMenu);
             AddMenuAction(settingsMenu, "背景透明度", EditBackgroundTransparency);
             AddMenuAction(settingsMenu, "坚果云同步", EditCloudSync);
@@ -700,6 +703,7 @@ namespace DeskCard
 
             lastSavedLayout = saved;
             disableRightClick = saved.DisableRightClick;
+            reminderOptions = ReminderOptions.All & ~(ReminderOptions)saved.MutedReminders;
             backgroundTransparency = BackgroundTransparency.Clamp(saved.BackgroundTransparency ?? BackgroundTransparency.Default);
             if (!String.IsNullOrWhiteSpace(saved.BoardTitle))
                 boardTitle = saved.BoardTitle.Trim();
@@ -760,7 +764,7 @@ namespace DeskCard
             var layout = new WindowLayout(bounds.Left, bounds.Top, bounds.Width, bounds.Height,
                 verticalRestoreTop, verticalRestoreHeight, boardTitle == DefaultBoardTitle ? null : boardTitle,
                 backgroundTransparency == BackgroundTransparency.Default ? (int?)null : backgroundTransparency)
-                { DisableRightClick = disableRightClick };
+                { DisableRightClick = disableRightClick, MutedReminders = (int)(ReminderOptions.All & ~reminderOptions) };
             if (layout.Matches(lastSavedLayout))
                 return true;
 
@@ -790,13 +794,30 @@ namespace DeskCard
             }
         }
 
+        private void EditReminderSettings()
+        {
+            var editor = new ReminderSettingsEditor(this, reminderOptions);
+            if (editor.ShowDialog() != true || editor.Result == reminderOptions) return;
+            var previous = reminderOptions;
+            reminderOptions = editor.Result;
+            string error;
+            if (!SaveWindowLayout(out error))
+            {
+                reminderOptions = previous;
+                AppDialog.Notice(this, "提醒设置", "未能保存提醒设置，已保留原设置。", error);
+                return;
+            }
+            Render();
+            CheckReminders();
+        }
+
         private void CheckReminders()
         {
             if (trayIcon == null) return;
             var now = DateTime.Now;
             // Aim for the next minute boundary. Reschedule on each tick to avoid clock drift.
             reminderTimer.Interval = TimeSpan.FromMilliseconds(60050 - now.Second * 1000 - now.Millisecond);
-            trayIcon.Remind(reminders.Collect(items, statuses, now));
+            trayIcon.Remind(reminders.Collect(items, statuses, now, reminderOptions));
         }
 
         private void RunTrayAction(Action action)

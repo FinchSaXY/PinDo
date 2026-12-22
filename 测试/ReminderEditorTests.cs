@@ -226,12 +226,27 @@ namespace DeskCard
                 Check(step.State == WorkState.Todo && step.ReminderLeadMinutes == 0, "ordinary task reminder at event time");
                 Check(step.Location == "图书馆阅览室", "subtask location");
                 string note;
+                var work = QuickTaskParser.Parse("明天下午整理会议纪要", DateTime.Now, out note);
+                var dateOnly = Edit(null, work, false, (e, toggle) =>
+                {
+                    Check(e.clockInput.Text == "" && !toggle.IsEnabled && toggle.IsChecked == false &&
+                        !e.leadPicker.IsEnabled, "ordinary period must not prefill a reminder");
+                    Check(e.reminderHint.IsVisible && e.reminderHint.Text.Contains("18:00"), "show overdue time separately");
+                    e.titleInput.Text = "早上取快递";
+                    Check(e.reminderHint.Text.Contains("12:00"), "editing the period updates follow-up");
+                    e.titleInput.Text = "下午整理会议纪要";
+                });
+                Check(dateOnly.DueDate == DateTime.Today.AddDays(1) && dateOnly.DueTime == null &&
+                    !dateOnly.ReminderEnabled && dateOnly.ReminderLeadMinutes == 0 &&
+                    dateOnly.Title == "下午整理会议纪要" && dateOnly.SourceText == work.SourceText,
+                    "ordinary period survives save without a clock");
                 var draft = QuickTaskParser.Parse("明天下午开会", DateTime.Now, out note);
                 Check(note.Contains("13:00") && note.Contains("估"), "estimate explained");
                 draft.Location = "第一会议室";
                 var captured = Edit(null, draft, false, (e, toggle) =>
                 {
                     Check(toggle.IsChecked == true && e.clockInput.Text == "13:00", "estimated reminder");
+                    Check(!e.reminderHint.IsVisible, "no extra overdue hint for meetings");
                     Check(e.SelectedStatus.Kind == WorkState.Doing && e.SelectedLead == 15, "captured meeting defaults");
                     Check(e.locationInput.Text == draft.Location && e.locationInput.ActualWidth > 180, "location from draft");
                     e.locationInput.Text = "第二会议室";

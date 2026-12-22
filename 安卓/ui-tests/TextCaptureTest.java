@@ -95,6 +95,45 @@ public final class TextCaptureTest {
         assertTrue(new ReminderReceiver.Plan(board,java.util.Collections.emptyMap(),at).alerts.isEmpty());
     }
 
+    @Test public void phoneReminderChoicesPersistOnlyWhenSaved() throws Exception {
+        try(ActivityController<MainActivity> activity=Robolectric.buildActivity(MainActivity.class)) {
+            MainActivity app=activity.get();
+            app.setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+            activity.setup();
+            waitFor(app::available);
+            Shadows.shadowOf(app.getApplication()).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+            Shadows.shadowOf(app.getSystemService(android.app.NotificationManager.class)).setNotificationsEnabled(true);
+            assertEquals(0,ReminderReceiver.levels(app));
+            app.getSharedPreferences("phone_reminders",0).edit().putBoolean("phone_alerts",true).commit();
+            assertEquals(ReminderReceiver.ALL,ReminderReceiver.levels(app));
+            app.phoneReminders();
+            View panel=preview();
+            find(panel,"仅会议").performClick();
+            find(panel,"保存").performClick();
+            waitFor(() -> ReminderReceiver.levels(app)==ReminderReceiver.MEETINGS);
+            app.phoneReminders();
+            panel=preview();
+            assertTrue(((android.widget.CheckBox)find(panel,"会议与活动")).isChecked());
+            assertFalse(((android.widget.CheckBox)find(panel,"普通任务定时提醒")).isChecked());
+            assertFalse(((android.widget.CheckBox)find(panel,"未完成超时提醒")).isChecked());
+            find(panel,"全部关闭").performClick();
+            find(panel,"取消").performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(ReminderReceiver.MEETINGS,ReminderReceiver.levels(app));
+            app.phoneReminders();
+            panel=preview();
+            find(panel,"全部开启").performClick();
+            find(panel,"普通任务定时提醒").performClick();
+            find(panel,"保存").performClick();
+            waitFor(() -> ReminderReceiver.levels(app)==(ReminderReceiver.MEETINGS|ReminderReceiver.OVERDUE));
+            app.phoneReminders();
+            panel=preview();
+            find(panel,"全部关闭").performClick();
+            find(panel,"保存").performClick();
+            waitFor(() -> !ReminderReceiver.enabled(app));
+        }
+    }
+
     @Test public void processTextAndPersist() throws Exception {
         Intent in = new Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain")
             .putExtra(Intent.EXTRA_PROCESS_TEXT,TEXT).putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY,false);

@@ -17,8 +17,11 @@ namespace DeskCard
             @"|(?<!\d)(?<after>" + Number + @")天后|大后天|后天|明天|今天|[今明](?=[早晚])");
         private static readonly Regex Times = new Regex(
             // A period word can immediately follow the last digit of a calendar date.
-            // Only a bare hour needs the digit boundary.
-            @"(?:(?<period>凌晨|早上?|上午|中午|下午|傍晚|晚上?)|(?<!\d)) *(?:(?<approx>大概|大约|约莫) *)?(?<hour>" + Number +
+            // Counts like “一点资料” only exclude a bare hour, never “下午一点”.
+            @"(?:(?<period>凌晨|早上?|上午|中午|下午|傍晚|晚上?)|(?<!\d)" +
+            @"(?! *(?:一点 *(?:资料|材料)|[一二两三四五六七八九十1-9]点 *改进措施))" +
+            @"(?!(?<=[带看买吃读加喝留查找做写学拿])一点(?!半|前|后|钟|分|左右|[0-9零〇一二三四五六七八九十])))" +
+            @" *(?:(?<approx>大概|大约|约莫) *)?(?<hour>" + Number +
             @")(?::(?<minute>[0-9]{2})(?!\d)|[点时](?!间|候|时间|意见|建议|要求|问题|注意|说明|内容|钟后)" +
             @"(?:(?<part>半|一刻|三刻)|(?<minute>" + Number + @")分|(?<minute>[0-9]{1,2}|[一二三四五]?十[一二三四五六七八九]?|[零〇][一二三四五六七八九])|钟)?)(?<approx>左右|前后)?");
         private static readonly Regex BroadPeriod = new Regex(@"早上|上午|中午|下午(?!茶)|傍晚|晚上|(?<=[今明])[早晚]");
@@ -130,6 +133,49 @@ namespace DeskCard
             return today.AddDays(offset);
         }
 
+        private static readonly Regex MeetingWork = new Regex(
+            @"(?:处理|核对|更新|修改|安排|通知|筹划|(?<![研开])发)[^,;。:]{0,8}(?:会议|开会|例会|培训|讲座)" +
+            @"|参会名单|(?:会议|培训|讲座)(?:邀请|通知(?! *:)|名单|记录|PPT)", RegexOptions.IgnoreCase);
+
+        private static bool CanEstimateEventTime(string text, string heading)
+        {
+            // “开会，请带好材料” describes attendance. “提交会议材料” is work.
+            string context = heading.Length == 0 ? text : heading + " " + text;
+            var note = Regex.Match(context, @"[,;。] *请?(?:携带|带好|带上)");
+            if (note.Success) context = context.Substring(0, note.Index);
+            if (MeetingWork.IsMatch(context) && !Regex.IsMatch(context, @"参加|出席|召开|举行|举办")) return false;
+            return !MeetingChange.IsMatch(context) && !OtherRequest.IsMatch(context) &&
+                !Regex.IsMatch(context, @"是否|能否|不再|无需|不能|不要|不必|不参加|不出席|勿参加") &&
+                TaskReminders.IsEvent(context, context);
+        }
+
+        // The title carries the selected task's period. Other lines in the source
+        // may refer to sign-in, a different activity or an unrelated deadline.
+        internal static string TaskPeriod(string title)
+        {
+            var period = BroadPeriod.Match(title ?? "");
+            return period.Success && !period.NextMatch().Success ? period.Value : "";
+        }
+
+        internal static bool IsMeetingTask(TaskItem task)
+        {
+            string title = task.Title ?? "";
+            if (CanEstimateEventTime(title, "")) return true;
+            if (MeetingWork.IsMatch(title) || OtherRequest.IsMatch(title)) return false;
+            // A talk may be saved under its topic, e.g. “数字资源与开放教育”.
+            return TaskReminders.IsEvent(title, task.SourceText) ||
+                (task.ReminderLeadMinutes > 0 && !String.IsNullOrEmpty(task.SourceText) &&
+                    Regex.IsMatch(task.SourceText, @"(?:会议|培训|讲座|报告|上课|授课|活动)(?:时间|主题|题目)|(?:召开|举办|举行)[^，。；,;\n]{1,50}(?:会|讲座|培训|工作坊)")) ||
+                Regex.IsMatch(title, @"^(?:参加|出席).{0,30}会$");
+        }
+
+        private static string KeepPeriod(string title, string period)
+        {
+            if (period.Length == 0) return title;
+            if (period.Length == 1) period += "上";
+            return title.Contains(period) ? title : period + title;
+        }
+
         private static int ApproximateHour(string period)
         {
             switch (period)
@@ -199,7 +245,8 @@ namespace DeskCard
             return selected ?? ParseSingle(text, now, out warning);
         }
 
-        private static TaskItem ParseSingle(string text, DateTime now, out string warning)
+        private static TaskItem ParseSingle(string text, DateTime now, out string warning,
+            string heading = "", bool work = false)
         {
             warning = "";
             var item = new TaskItem { SourceText = text, State = WorkState.Doing };
@@ -224,6 +271,8 @@ namespace DeskCard
             bool overlap = d.Success && t.Success && t.Index < d.Index + d.Length && d.Index < t.Index + t.Length;
             bool many = overlap || d.NextMatch().Success || t.NextMatch().Success || r.NextMatch().Success || (r.Success && (d.Success || t.Success));
             string extractedTitle = "";
+            string taskPeriod = "";
+            bool estimatedEvent = false;
             Match calendar = d, clockSpan = t;
             if (!explicitDeadline && !overlap && !r.Success)
             {
@@ -272,7 +321,7 @@ namespace DeskCard
                 }
                 TimeSpan? clock = null;
                 Match period = BroadPeriod.Match(s);
-                bool estimated = false;
+                bool approximateClock = false;
                 if (period.Success && (period.NextMatch().Success ||
                     (t.Success && (period.Index < t.Index || period.Index >= t.Index + t.Length))))
                 {
@@ -282,7 +331,7 @@ namespace DeskCard
                 {
                     string clockWarning;
                     clock = ReadClock(clockSpan, out clockWarning);
-                    estimated = t.Groups["approx"].Success && period.Success;
+                    approximateClock = t.Groups["approx"].Success && period.Success;
                     if (warning == "") warning = clockWarning;
                     if (!d.Success && clock.HasValue) warning = "请确认截止日期";
                 }
@@ -290,11 +339,19 @@ namespace DeskCard
                 {
                     if (UnclearTime.IsMatch(s) || (period.Success && (!item.DueDate.HasValue || Regex.IsMatch(s, @"\d *:"))))
                         warning = "时间不明确，请核对";
-                    else if (period.Success)
+                    else if (period.Success && !work && CanEstimateEventTime(s, heading))
                     {
                         clock = TimeSpan.FromHours(ApproximateHour(period.Value));
-                        estimated = true;
+                        estimatedEvent = true;
                         t = period;
+                    }
+                    else if (period.Success)
+                    {
+                        // Keep a broad period in the instruction, without creating an alarm.
+                        // Days removes just the first character of “明早” or “今晚”.
+                        taskPeriod = period.Value;
+                        if (MeetingWork.IsMatch(s)) extractedTitle = "";
+                        if (taskPeriod.Length == 1) s = s.Insert(period.Index + 1, "上");
                     }
                 }
                 if (clock.HasValue) item.DueTime = clock.Value.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
@@ -306,7 +363,7 @@ namespace DeskCard
                     s = s.Remove(d.Index, d.Length);
                     if (t.Success && t.Index < d.Index) s = s.Remove(t.Index, t.Length);
                     bool past = clock.HasValue ? item.DueDate.Value.Add(clock.Value) < now : item.DueDate.Value < now.Date;
-                    if (estimated)
+                    if (estimatedEvent || approximateClock)
                         warning = "「" + t.Value.Trim() + "」按 " + item.DueTime + " 估算，" +
                             (past ? "该时间已过，请修改。" : "可修改。");
                     else if (past)
@@ -323,6 +380,7 @@ namespace DeskCard
                 title = Regex.Replace(text, @"\s+", " ").Trim();
                 if (warning == "") warning = "未识别到任务内容，请填写标题";
             }
+            if (taskPeriod.Length != 0) title = KeepPeriod(title, taskPeriod);
             if (title.Length > 120)
             {
                 title = title.Substring(0, Char.IsHighSurrogate(title[118]) ? 118 : 119) + "…";
@@ -330,7 +388,8 @@ namespace DeskCard
             }
             item.Title = title;
             item.ReminderEnabled = item.DueDate.HasValue && !String.IsNullOrEmpty(item.DueTime);
-            item.ReminderLeadMinutes = item.ReminderEnabled ? TaskReminders.DefaultLead(item.Title, extractedTitle == "" ? null : text) : 0;
+            if (item.ReminderEnabled)
+                item.ReminderLeadMinutes = estimatedEvent ? 15 : TaskReminders.DefaultLead(item.Title, extractedTitle == "" ? null : text);
             if (explicitDeadline && String.IsNullOrEmpty(warning))
                 warning = "通知含起始和截止时间，已选截止时间，请核对。";
             return item;
