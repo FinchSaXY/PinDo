@@ -1,10 +1,11 @@
+# PinDo v0.5.1
+
 > **历史版本**　以下说明和安装包仅对应当时的版本。[下载最新版 Windows 和安卓，查看最新校验值](https://github.com/FinchSaXY/PinDo/releases/latest)
 
-# PinDo v0.5.1 · Windows 和安卓看板都换上了「Pin」
+## 本版更新
 
-两端看板顶部的「背景」都改名为 **Pin**。在安卓点它可以换看板颜色、调整电脑背景透明度。在 Windows 单击后，清单留在桌面，鼠标可以直接操作下面的窗口。**双击 Pin 恢复操作。** 左侧图钉仍负责置顶。
-
-配好 Windows 自动整理后，AI 可以根据当天笔记更新任务状态，再把当天的进展按日期追加到「完成备注」。连续几天都显示「进行中」时，也能看出每天做了什么。这次补充了[通用 AI 提示词和设置步骤](https://github.com/FinchSaXY/PinDo/blob/main/docs/automation.md)，支持能在本机运行 PowerShell 的工具。日常通知识别无需接入外部 AI。
+- **统一 Pin 按钮**　Windows 和安卓看板顶部的「背景」改名为「Pin」。Windows 单击开启鼠标穿透，双击恢复操作，左侧图钉仍用于置顶。安卓端可通过「Pin」调整看板颜色和电脑背景透明度。
+- **AI 每日更新教程**　补充[安装提示词和定时设置步骤](https://github.com/FinchSaXY/PinDo/blob/main/docs/automation.md)。支持在 Windows 本机运行 PowerShell 的 AI 工具可根据工作笔记更新任务状态，按日期将进展追加到「完成备注」。日常通知识别无需接入外部 AI。
 
 ## 下载与使用
 

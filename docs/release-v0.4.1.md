@@ -1,8 +1,14 @@
+# PinDo v0.4.1
+
 > **历史版本**　以下说明和安装包仅对应当时的版本。[下载最新版 Windows 和安卓，查看最新校验值](https://github.com/FinchSaXY/PinDo/releases/latest)
 
-**[下载 Windows 版（ZIP）](https://github.com/FinchSaXY/PinDo/releases/download/v0.4.1/PinDo-v0.4.1-Windows.zip)　·　[下载安卓版（APK）](https://github.com/FinchSaXY/PinDo/releases/download/v0.4.1/PinDo-v0.4.1-Android.apk)　·　[图文入门](https://github.com/FinchSaXY/PinDo/blob/main/docs/getting-started.md)**
+## 本版更新
 
-PinDo 把待办钉在 Windows 桌面上。边写文档边看清单，打开「背景」后，鼠标还能点到卡片下面的文字。出门可以在安卓手机上接着勾。离线可用，无需注册 PinDo 账号，也不用配置大模型或 API 密钥。
+- **Windows 桌面清单**　支持置顶和鼠标穿透。开启「背景」后，鼠标可直接操作下方窗口。
+- **安卓看板与项目进度**　电脑和手机都能给子任务单独设置到期日，勾选后自动更新项目进度。
+- **离线使用与双向同步**　无需注册 PinDo 账号或配置 API 密钥。可通过坚果云同步任务、分类配色和看板设置。
+
+**[下载 Windows 版（ZIP）](https://github.com/FinchSaXY/PinDo/releases/download/v0.4.1/PinDo-v0.4.1-Windows.zip)　·　[下载安卓版（APK）](https://github.com/FinchSaXY/PinDo/releases/download/v0.4.1/PinDo-v0.4.1-Android.apk)　·　[图文入门](https://github.com/FinchSaXY/PinDo/blob/main/docs/getting-started.md)**
 
 ### 下载后怎么用
 
