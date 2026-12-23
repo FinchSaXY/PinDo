@@ -2,6 +2,8 @@
 
 <h1 align="center">PinDo</h1>
 
+<p align="center"><a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT%20%2B%20NO%20CLAUDE-c83c32" alt="MIT + NO CLAUDE (MITNC-1.0)"></a></p>
+
 <p align="center"><strong>一张几乎不用打理的桌面清单</strong></p>
 
 <p align="center">收到通知，选中文字就能一键添加。设置好每日更新后，你照常写工作笔记，AI 帮你补充待办、更新任务状态。<br>
@@ -15,7 +17,7 @@
 - **开会前留出准备时间。** 会议默认提前 15 分钟提醒一次，会后不再重复提醒。普通待办可分别开启定时提醒和超时提醒。比如「明早取快递」，开启超时提醒后，到中午还没完成才会提醒。
 - **电脑记下，手机接着看。** Windows 和安卓通过[坚果云](坚果云同步使用说明.md)双向同步任务、进展记录、看板名称和分类配色。在手机上勾选子任务，电脑同步后也会显示最新进度。
 
-**免费开源 · 无需注册 PinDo · 通知识别和分类推荐无需 API 密钥**
+**免费使用，源码可查 · 无需注册 PinDo · 通知识别和分类推荐无需 API 密钥**
 
 <p align="center">Windows 与安卓 · v0.5.5　·　<a href="https://github.com/FinchSaXY/PinDo/releases/latest">查看最新发布</a></p>
 
@@ -86,11 +88,15 @@
 </details>
 
 <details>
-<summary>开发、反馈与开源许可</summary>
+<summary>开发、反馈与许可条款</summary>
 
 Windows 使用 C# 和 WPF，Android 使用 Java 原生界面。参见[构建与测试](docs/build.md)和[同步协议](同步协议.md)。欢迎[反馈问题](https://github.com/FinchSaXY/PinDo/issues)，请使用虚构任务，移除账号、同步文件、私人笔记和截图中的个人信息。
 
-PinDo 代码采用 [MIT 许可证](LICENSE)。公开通知样本标明来源，第三方原文的权利归原权利人所有。Android 包含 Gson 2.10，详见[第三方声明](THIRD-PARTY-NOTICES.txt)和 [Apache 2.0 许可证](LICENSE-Apache-2.0.txt)。
+PinDo 当前源码采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。这份[自定义许可](https://github.com/the-shop/mitnc)将 Anthropic 及条款列明的关联方排除在授权范围外。独立开发者仍可为自己的项目选择开发工具。再分发时须保留版权声明、许可文本和第 2 条限制。
+
+[已发布的 v0.5.5](https://github.com/FinchSaXY/PinDo/blob/v0.5.5/LICENSE) 及更早版本沿用各自发布时的许可。
+
+公开通知样本标明来源，第三方原文的权利归原权利人所有。Android 包含 Gson 2.10，详见[第三方声明](THIRD-PARTY-NOTICES.txt)和 [Apache 2.0 许可证](LICENSE-Apache-2.0.txt)。
 
 </details>
 

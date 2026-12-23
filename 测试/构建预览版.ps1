@@ -56,6 +56,7 @@ $assets = [ordered]@{
     '每日更新.ps1' = (Join-Path $root '每日更新.ps1')
     'examples/每日更新示例.ps1' = (Join-Path $root 'examples/每日更新示例.ps1')
     'LICENSE' = (Join-Path $root 'LICENSE')
+    'LICENSE-Apache-2.0.txt' = (Join-Path $root 'LICENSE-Apache-2.0.txt')
     'THIRD-PARTY-NOTICES.txt' = (Join-Path $root 'THIRD-PARTY-NOTICES.txt')
 }
 foreach ($part in 'README.md','字段提取报告.md','real-work.json','real-personal.json','real-research.json') {
