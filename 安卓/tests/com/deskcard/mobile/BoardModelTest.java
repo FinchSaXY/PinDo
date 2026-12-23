@@ -12,6 +12,9 @@ public final class BoardModelTest {
     private static final String YESTERDAY = LocalDate.now().minusDays(1).toString();
 
     public static void main(String[] args) {
+        completionOrder();
+        dragWithinCompletionGroups();
+        dragAcrossCategories();
         filtersAndChildren();
         orderAndDrag();
         categorySelection();
@@ -38,6 +41,102 @@ public final class BoardModelTest {
         return task.get("Id").getAsString();
     }
 
+    private static void order(TaskData data, JsonObject... expected) {
+        List<BoardModel.Row> rows = show(data, "all").rows();
+        check(rows.size() == expected.length);
+        for (int i = 0; i < expected.length; i++) {
+            if (rows.get(i).task != expected[i])
+                throw new AssertionError("Row " + i + ": expected " + expected[i].get("Title")
+                    + ", got " + rows.get(i).task.get("Title"));
+        }
+    }
+
+    private static void completionOrder() {
+        TaskData data = TaskData.empty();
+        JsonObject urgent = data.addTask(null, "紧急", null, 2);
+        JsonObject manual = data.addTask(null, "手动第一项", null, 0);
+        JsonObject next = data.addTask(null, "手动第二项", TODAY, 2);
+        manual.addProperty("ManualOrder", 10);
+        next.addProperty("ManualOrder", 20);
+        JsonObject normal = data.addTask(null, "普通", null, 0);
+        JsonObject dated = data.addTask(null, "有日期", TODAY, 0);
+        JsonObject research = data.addTask(null, "科研", null, 0);
+        research.addProperty("Category", 2);
+        order(data, urgent, dated, normal, manual, next, research);
+        String customDone = new Profiles(data).addStatus("已交付", "#F0F1FF", 2).id;
+        new Profiles(data).setStatus(urgent, customDone);
+        data.setDone(manual, true);
+        JsonArray saved = data.tasks.deepCopy();
+        order(data, dated, normal, next, urgent, manual, research);
+        check(saved.equals(data.tasks));
+        data.setDone(manual, false);
+        data.setDone(urgent, false);
+        order(data, urgent, dated, normal, manual, next, research);
+        check(!urgent.has("ManualOrder") && manual.get("ManualOrder").getAsInt() == 10);
+
+        JsonObject doneChild = data.addTask(urgent, "步骤一", null, 0);
+        JsonObject openChild = data.addTask(urgent, "步骤二", null, 0);
+        data.setDone(doneChild, true);
+        order(data, urgent, doneChild, openChild, dated, normal, manual, next, research);
+        data.setDone(openChild, true);
+        order(data, dated, normal, manual, next, urgent, doneChild, openChild, research);
+    }
+
+    private static void dragWithinCompletionGroups() {
+        TaskData data = TaskData.empty();
+        JsonObject a = data.addTask(null, "A", null, 0);
+        JsonObject b = data.addTask(null, "B", null, 0);
+        JsonObject c = data.addTask(null, "C", null, 0);
+        JsonObject d = data.addTask(null, "D", null, 0);
+        data.setDone(b, true);
+        data.setDone(d, true);
+        JsonArray saved = data.tasks.deepCopy();
+        check(!BoardModel.move(data, id(a), id(c), false));
+        check(!BoardModel.move(data, id(c), id(d), true));
+        check(!BoardModel.move(data, id(b), id(a), false));
+        check(!BoardModel.moveToCategory(data, id(c), "work"));
+        check(saved.equals(data.tasks));
+        check(BoardModel.move(data, id(c), id(a), false));
+        order(data, c, a, b, d);
+        data.setDone(b, false);
+        order(data, c, b, a, d);
+        data.setDone(b, true);
+        check(BoardModel.move(data, id(b), id(d), true));
+        order(data, c, a, d, b);
+        // Crossing the boundary stops at the last active / first completed slot.
+        check(BoardModel.move(data, id(c), id(b), true));
+        order(data, a, c, d, b);
+        check(BoardModel.move(data, id(b), id(a), false));
+        order(data, a, c, b, d);
+        check(BoardModel.moveToCategory(data, id(b), "work"));
+        order(data, a, c, d, b);
+        data.setDone(b, false);
+        data.setDone(d, false);
+        order(data, a, d, c, b);
+    }
+
+    private static void dragAcrossCategories() {
+        TaskData data = TaskData.empty();
+        JsonObject first = data.addTask(null, "A", null, 0);
+        JsonObject finished = data.addTask(null, "B", null, 0);
+        JsonObject last = data.addTask(null, "C", null, 0);
+        data.setDone(finished, true);
+        JsonObject incoming = data.addTask(null, "D", null, 0);
+        JsonObject other = data.addTask(null, "E", null, 0);
+        JsonObject end = data.addTask(null, "F", null, 0);
+        for (JsonObject item : Arrays.asList(incoming, other, end)) item.addProperty("Category", 2);
+        data.setDone(other, true);
+        check(BoardModel.move(data, id(incoming), id(finished), true));
+        check(BoardModel.move(data, id(other), id(first), false));
+        order(data, first, last, incoming, other, finished, end);
+        check(!end.has("ManualOrder"));
+        data.setDone(finished, false);
+        data.setDone(other, false);
+        order(data, first, other, last, incoming, finished, end);
+        check(BoardModel.move(data, id(end), id(last), false));
+        order(data, first, other, end, last, incoming, finished);
+    }
+
     private static void filtersAndChildren() {
         TaskData data = TaskData.empty();
         JsonObject root = data.addTask(null, "项目", null, 0);
@@ -61,8 +160,8 @@ public final class BoardModelTest {
         check(rows.get(1).depth == 1 && rows.get(1).parentId.equals(id(root)));
         check(show(data, "s:waiting").rows().get(1).task == later);
         rows = show(data, "done").rows();
-        check(rows.size() == 4 && rows.get(0).task == past && rows.get(1).task == root
-            && rows.get(2).task == old && rows.get(3).task == today);
+        check(rows.size() == 4 && rows.get(0).task == root && rows.get(1).task == old
+            && rows.get(2).task == past && rows.get(3).task == today);
         root.addProperty("Expanded", false);
         rows = show(data, "urgent").rows();
         check(rows.size() == 1 && rows.get(0).hasVisibleChildren && !rows.get(0).expanded);

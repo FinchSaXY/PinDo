@@ -63,7 +63,20 @@ public final class CardDraftTest {
         explicit.commit(data);
         check(feedback(new Profiles(data).find(explicit.id)) >= started);
 
+        // The learned card is already the only active task above the completed one.
+        Profiles live = new Profiles(data);
+        JsonObject suggested = live.find(learned.id), original = live.find(id);
+        BoardModel group = new BoardModel(data,"all",custom,false);
+        check(group.rows().size() == 2 && group.rows().get(0).task == suggested && group.rows().get(1).task == original);
+        check(!data.isDone(suggested) && data.isDone(original));
+        check(!BoardModel.move(data,learned.id,id,false));
+        check(feedback(suggested) == -1);
+
+        // Reopening the higher priority task puts it first and makes this a real move.
+        data.setDone(original,false);
+        check(new BoardModel(data,"all",custom,false).rows().get(0).task == original);
         check(BoardModel.move(data,learned.id,id,false));
+        check(new BoardModel(data,"all",custom,false).rows().get(0).task == suggested);
         check(feedback(new Profiles(data).find(learned.id)) == -1);
         check(BoardModel.moveToCategory(data,learned.id,"work"));
         check(feedback(new Profiles(data).find(learned.id)) >= started);

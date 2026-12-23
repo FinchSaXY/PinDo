@@ -19,6 +19,7 @@ if ($Update) { Assert-PinDoClosed }
 $compiler = Join-Path $PSScriptRoot '编译电脑版.ps1'
 $suites = [ordered]@{
     QuickCaptureTests = 'DeskCard.QuickCaptureTests'
+    TaskOrderingTests = 'DeskCard.TaskOrderingTests'
     PersonalCategoryTests = 'DeskCard.PersonalCategoryTests'
     BoardTransferTests = 'DeskCard.BoardTransferTests'
     NoticeParsingTests = 'DeskCard.NoticeParsingTests'

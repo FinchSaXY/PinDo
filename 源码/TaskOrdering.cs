@@ -8,9 +8,14 @@ namespace DeskCard
     {
         internal static IEnumerable<TaskItem> InDisplayOrder(IEnumerable<TaskItem> tasks, StatusProfile statuses)
         {
+            // Completion only changes the view. Stable ordering keeps each section's original ranks.
+            return InRankOrder(tasks).OrderBy(item => statuses.DisplayStatus(item).Kind == WorkState.Done);
+        }
+
+        private static IEnumerable<TaskItem> InRankOrder(IEnumerable<TaskItem> tasks)
+        {
             var byRank = tasks.ToLookup(item => item.ManualOrder.HasValue);
             var automatic = byRank[false].OrderByDescending(item => item.Priority)
-                .ThenBy(item => statuses.DisplayStatus(item).Kind == WorkState.Done)
                 .ThenBy(item => item.DueDate ?? DateTime.MaxValue);
             var manual = byRank[true].OrderBy(item => item.ManualOrder.Value);
             return automatic.Concat(manual);
@@ -29,18 +34,32 @@ namespace DeskCard
             if (destination == null)
                 return false;
 
-            var group = InDisplayOrder(items.Where(item => !categories.IsRemoved(item) &&
-                categories.Resolve(item.Category, item.CategoryId).Id == destination.Id), statuses).ToList();
-
-            int targetIndex = target == null ? group.Count : group.IndexOf(target);
-            if (targetIndex < 0)
+            var group = InRankOrder(items.Where(item => !categories.IsRemoved(item) &&
+                categories.Resolve(item.Category, item.CategoryId).Id == destination.Id)).ToList();
+            if (target != null && !group.Contains(target))
                 return false;
-            if (target != null && after)
-                targetIndex++;
-
             bool changesCategory = categories.Resolve(moving.Category, moving.CategoryId).Id != destination.Id;
-            if (!MoveAt(group, moving, targetIndex))
+            if (changesCategory) group.Add(moving);
+
+            // Reorder only the slots for this section. Reopening a completed card should
+            // restore its position even if the user dragged other cards meanwhile.
+            bool done = statuses.DisplayStatus(moving).Kind == WorkState.Done;
+            var slots = new List<int>();
+            var peers = new List<TaskItem>();
+            for (int i = 0; i < group.Count; i++)
+            {
+                if ((statuses.DisplayStatus(group[i]).Kind == WorkState.Done) != done) continue;
+                slots.Add(i);
+                peers.Add(group[i]);
+            }
+            int targetIndex = target == null ? peers.Count : peers.IndexOf(target);
+            // A drop across the divider stays on the moving card's side.
+            if (targetIndex < 0) targetIndex = done ? 0 : peers.Count;
+            else if (target != null && after) targetIndex++;
+            if (!MoveAt(peers, moving, targetIndex) && !changesCategory)
                 return false;
+            for (int i = 0; i < slots.Count; i++)
+                group[slots[i]] = peers[i];
 
             if (changesCategory)
             {

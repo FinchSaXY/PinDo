@@ -107,10 +107,11 @@ final class BoardModel {
             }
             if (!group.isEmpty()) groupCount++;
         }
-        Comparator<JsonObject> order = displayOrder(data);
+        Comparator<Node> order = Comparator.comparing((Node node) -> node.status.kind == DONE)
+            .thenComparing((a, b) -> baseOrder(a.task, b.task));
         for (Map.Entry<String, List<Node>> group : groups.entrySet()) {
             List<Node> nodes = group.getValue();
-            nodes.sort((a, b) -> order.compare(a.task, b.task));
+            nodes.sort(order);
             for (int i = 0; i < nodes.size(); i++)
                 append(nodes.get(i), null, 0, group.getKey(), groupCount > 1 && i == 0, active, false);
         }
@@ -216,20 +217,17 @@ final class BoardModel {
         else data.colors.add(PINS, json);
     }
 
-    private static Comparator<JsonObject> displayOrder(TaskData data) {
-        return (left, right) -> {
-            boolean manual = left.has("ManualOrder") && !left.get("ManualOrder").isJsonNull();
-            boolean other = right.has("ManualOrder") && !right.get("ManualOrder").isJsonNull();
-            if (manual != other) return manual ? 1 : -1;
-            if (manual) return Integer.compare(integer(left, "ManualOrder", Integer.MIN_VALUE, Integer.MAX_VALUE, 0),
-                integer(right, "ManualOrder", Integer.MIN_VALUE, Integer.MAX_VALUE, 0));
-            int priority = Integer.compare(integer(right, "Priority", 0, 2, 0), integer(left, "Priority", 0, 2, 0));
-            if (priority != 0) return priority;
-            int done = Boolean.compare(data.isDone(left), data.isDone(right));
-            if (done != 0) return done;
-            String first = TaskData.dueDate(left), second = TaskData.dueDate(right);
-            return (first == null ? "9999-12-31" : first).compareTo(second == null ? "9999-12-31" : second);
-        };
+    // Completion is a temporary display grouping, never part of the stored rank.
+    private static int baseOrder(JsonObject left, JsonObject right) {
+        boolean manual = left.has("ManualOrder") && !left.get("ManualOrder").isJsonNull();
+        boolean other = right.has("ManualOrder") && !right.get("ManualOrder").isJsonNull();
+        if (manual != other) return manual ? 1 : -1;
+        if (manual) return Integer.compare(integer(left, "ManualOrder", Integer.MIN_VALUE, Integer.MAX_VALUE, 0),
+            integer(right, "ManualOrder", Integer.MIN_VALUE, Integer.MAX_VALUE, 0));
+        int priority = Integer.compare(integer(right, "Priority", 0, 2, 0), integer(left, "Priority", 0, 2, 0));
+        if (priority != 0) return priority;
+        String first = TaskData.dueDate(left), second = TaskData.dueDate(right);
+        return (first == null ? "9999-12-31" : first).compareTo(second == null ? "9999-12-31" : second);
     }
 
     static boolean move(TaskData data, String id, String targetId, boolean after) {
@@ -260,16 +258,34 @@ final class BoardModel {
             JsonObject root = element.getAsJsonObject();
             if (profiles.category(root).id.equals(category)) cards.add(root);
         }
-        cards.sort(displayOrder(data));
-        int before = cards.indexOf(moving);
-        if (before >= 0) cards.remove(before);
-        int dest = target == null ? cards.size() : cards.indexOf(target) + (after ? 1 : 0);
-        if (before == dest || dest < 0) return false;
-        cards.add(dest, moving);
+        cards.sort(BoardModel::baseOrder);
+
+        // Reorder only the slots belonging to the moving card's completion group.
+        // The other group's slots must survive a later change of status.
+        boolean done = profiles.status(moving).kind == DONE;
+        List<Integer> slots = new ArrayList<>();
+        List<JsonObject> peers = new ArrayList<>();
+        for (int i = 0; i < cards.size(); i++) {
+            JsonObject card = cards.get(i);
+            if (card != moving && (profiles.status(card).kind == DONE) != done) continue;
+            slots.add(i);
+            peers.add(card);
+        }
+        int before = peers.indexOf(moving);
+        if (before >= 0) peers.remove(before);
+        int dest = target == null ? peers.size() : peers.indexOf(target);
+        // A drop across the divider stops at the nearest edge of this group.
+        if (dest < 0) dest = done ? 0 : peers.size();
+        else if (target != null && after) dest++;
+        if (before == dest) return false;
+        peers.add(dest, moving);
         if (before < 0) {
             profiles.setCategory(moving, category);
             moving.addProperty("CategoryFeedback", System.currentTimeMillis());
+            slots.add(cards.size());
+            cards.add(moving);
         }
+        for (int i = 0; i < peers.size(); i++) cards.set(slots.get(i), peers.get(i));
         for (int i = 0; i < cards.size(); i++) cards.get(i).addProperty("ManualOrder", i);
         return true;
     }
