@@ -8,11 +8,11 @@ namespace DeskCard
         private static readonly DateTime Monday = new DateTime(2026, 12, 21, 9, 10, 0);
         private static int cases, failures;
 
-        private static void Expect(string text, string date, string clock, bool warn, string title = null, bool? remind = null)
+        private static void Expect(string text, string date, string clock, bool warn, string title = null, bool? remind = null, DateTime? now = null)
         {
             cases++;
             string warning;
-            TaskItem task = QuickTaskParser.Parse(text, Monday, out warning);
+            TaskItem task = QuickTaskParser.Parse(text, now ?? Monday, out warning);
             string day = task.DueDate.HasValue
                 ? task.DueDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
             if (day == date && task.DueTime == clock && warn == !String.IsNullOrEmpty(warning)
@@ -20,6 +20,103 @@ namespace DeskCard
                 && (!remind.HasValue || remind.Value == task.ReminderEnabled)) return;
             Console.Error.WriteLine("FAIL {0} -> {1} {2} [{3}] {4} reminder={5}", text, day, task.DueTime, task.Title, warning, task.ReminderEnabled);
             failures++;
+        }
+
+        private static void CalendarCase(string text, string date, string clock = null, bool warn = false, string title = null)
+        {
+            Expect(text, date, clock, warn, title, date != null && clock != null, new DateTime(2026, 12, 23, 10, 0, 0));
+        }
+
+        private static void CheckCalendarDates()
+        {
+            // A missing year means this year, even for dates that have passed.
+            CalendarCase("请会务组三月十日换一版海报。", "2026-03-10", warn: true, title: "会务组换一版海报");
+            CalendarCase("十一月二十日接待参观团,订十副耳机。", "2026-11-20", warn: true);
+            CalendarCase("记得二月二号把闲置桌椅挂二手平台。", "2026-02-02", warn: true);
+            CalendarCase("十二月三十一日晚上八点出发", "2026-12-31", "20:00", title: "出发");
+            CalendarCase("2028年二月29日交表", "2028-02-29", title: "交表");
+            CalendarCase("二〇二七年五月四日交表", "2027-05-04", title: "交表");
+            CalendarCase("二零二四年二月二十九日归档", "2024-02-29", warn: true, title: "归档");
+            CalendarCase("二〇二七年5月4日（周二）上午九点出发", "2027-05-04", "09:00", title: "出发");
+            CalendarCase("2027年三月十号开会", "2027-03-10", title: "开会");
+            CalendarCase("12月二十四号取件", "2026-12-24", title: "取件");
+            CalendarCase("十二 月 二十四 日（星期四）09:30出发", "2026-12-24", "09:30", title: "出发");
+            CalendarCase("十二月二十四日（周五）09:30出发", null, warn: true);
+            foreach (string invalid in new[] { "二月三十日", "十三月二十日", "三月零号", "2027年2月二十九日",
+                "二〇二七年二月二十九日", "〇〇〇〇年五月四日" })
+                CalendarCase(invalid + "交表", null, warn: true);
+            CalendarCase("三月十点开会", null, "10:00", true);
+
+            CalendarCase("补上上星期二缺的两张车票。", "2026-12-15", warn: true, title: "补上缺的两张车票");
+            CalendarCase("上上星期二开会", "2026-12-08", warn: true, title: "开会");
+            CalendarCase("上上个周二开会", "2026-12-08", warn: true, title: "开会");
+            CalendarCase("下个周五四点一刻,实验班补测,别跑错楼。", "2027-01-01", "04:15", true);
+            CalendarCase("下礼拜六八点,公园西门租双人车。", "2027-01-02", "08:00", true);
+            CalendarCase("周四十点半参会", "2026-12-24", "10:30", true);
+            CalendarCase("等五天后再把第二版问卷发出去。", "2026-12-28");
+            CalendarCase("十五天后登录采购网确认验收。", "2027-01-07");
+            CalendarCase("设个提醒,14天后续借教材。", "2027-01-06");
+            CalendarCase("30天后关闭这个测试账号。", "2027-01-22");
+            CalendarCase("一百二十天后回访", null);
+
+            foreach (string text in new[] { "买5号电池", "乘12号线", "到17号柜取件", "开20号寄存柜", "去8号储物柜拿球拍", "去11号房", "到新民路18号二楼取件",
+                "去新民路 18号", "去长江大道18号", "这个周转箱放回车上", "去五月一号楼", "去5月1号楼", "12月5号电池" })
+                CalendarCase(text, null, title: text);
+            CalendarCase("五月一号去取件", "2026-05-01", warn: true, title: "去取件");
+            CalendarCase("五月一号线上开会", "2026-05-01", warn: true, title: "线上开会");
+            CalendarCase("12月25号二楼集合", "2026-12-25", title: "二楼集合");
+            CalendarCase("12月25号 电池采购", "2026-12-25", title: "电池采购");
+            CalendarCase("明天去新民路18号二楼取件", "2026-12-24");
+            CalendarCase("25号买5号电池", "2026-12-25", title: "买5号电池");
+            CalendarCase("我知道18号八点到机场", "2026-12-18", "08:00", true);
+            CalendarCase("新民路25日封路", "2026-12-25", title: "新民路封路");
+            CalendarCase("2026-12-3017:00交稿", "2026-12-30", "17:00", title: "交稿");
+            CalendarCase("申请截止2026-12-3017:00,系统里点提交。", "2026-12-30", "17:00", title: "申请截止,系统里点提交");
+            CalendarCase("2026/12/3017:00交稿", "2026-12-30", "17:00");
+            CalendarCase("2026.12.3017:00交稿", "2026-12-30", "17:00");
+            // A three-digit run cannot distinguish 3 + 17 from 31 + 7.
+            CalendarCase("2026-12-317:00交稿", null, warn: true);
+            CalendarCase("2026-12-3025:00交稿", null, warn: true);
+            CalendarCase("2026-02-3017:00交稿", null, warn: true);
+        }
+
+        private static void CheckNonDateContexts()
+        {
+            foreach (string text in new[] {
+                "备两节5号电池和四节7号的", "洗3号球衣", "核对26号小票", "给8号顾客退款",
+                "借《明天会更好》", "电影《后天》已归档", "读《明天上午九点》", "查物料号X2026-07-03Q",
+                "每周一次体检", "这周五份记录", "拼图适合2-5岁", "倒1/2杯水", "上传进度9/16",
+                "进度卡在4/12", "更新最终比分8-5", "面团减到原来的2/3", "联系明天出版社",
+                "存档编号AB-2027-02-05", "核对代码为07-14", "卷宗号为2025/10/13", "编号是09-20-02",
+                "查A2-18车位", "搬到08-05室", "绕开21号公路", "清点9号库", "订5/8英寸管", "找3/8螺口配件",
+                "采购4-7盒纸巾", "在1/3处做记号", "统计上周日均销量", "本周一共几场", "下周三笔支出", "查本周日报里的数据"
+            }) CalendarCase(text, null, title: text);
+
+            // Ignore only the non-date span and preserve it when removing the actual date.
+            CalendarCase("明天看《后天》", "2026-12-24", title: "看《后天》");
+            CalendarCase("《明天会更好》周五排练", "2026-12-25", title: "《明天会更好》排练");
+            CalendarCase("明天上午读《下午三点》", "2026-12-24", title: "上午读《下午三点》");
+            cases++;
+            if (QuickTaskParser.TaskPeriod("上午读《下午三点》") != "上午")
+            {
+                failures++;
+                Console.Error.WriteLine("FAIL book title changed the follow-up period");
+            }
+            CalendarCase("每周一开会", "2026-12-28");
+            CalendarCase("这周五交五份记录", "2026-12-25", title: "交五份记录");
+            CalendarCase("比分8-5,周五录入", "2026-12-25", title: "比分8-5,录入");
+            CalendarCase("上传进度9/16,明天继续", "2026-12-24", title: "上传进度9/16,继续");
+            CalendarCase("两节7号的明天送", "2026-12-24", title: "两节7号的送");
+            CalendarCase("下个月5号房东收租", "2027-01-05", title: "房东收租");
+            CalendarCase("把日期改回原来的6/20", "2026-06-20", warn: true);
+            CalendarCase("编号AB-2025-07-11周五修复", "2026-12-25", title: "编号AB-2025-07-11修复");
+            CalendarCase("周五处理工单编号AB-2025-07-11", "2026-12-25", title: "处理工单编号AB-2025-07-11");
+            CalendarCase("代码03-09,12月24日复查", "2026-12-24", title: "代码03-09,复查");
+            CalendarCase("这周日报到", "2026-12-27", title: "报到");
+            CalendarCase("周一共同整理", "2026-12-28", title: "共同整理");
+            CalendarCase("周三笔试", "2026-12-23", title: "笔试");
+            CalendarCase("12/25处理", "2026-12-25", title: "处理");
+            CalendarCase("12-25室内训练", "2026-12-25", title: "室内训练");
         }
 
         private static void CheckEvent(string source, string title, string place, DateTime start)
@@ -44,6 +141,8 @@ namespace DeskCard
 
         public static int Main()
         {
+            CheckCalendarDates();
+            CheckNonDateContexts();
             // The optional classifier belongs to the week prefix, never to the title.
             Expect("下个星期四开会", "2026-12-31", null, false, "开会", false);
             Expect("下个周四开会", "2026-12-31", null, false, "开会", false);

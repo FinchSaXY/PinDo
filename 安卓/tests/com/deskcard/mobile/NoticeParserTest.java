@@ -33,6 +33,90 @@ public final class NoticeParserTest {
         } catch (IllegalArgumentException expected) { checked++; }
     }
 
+    private static void calendarDates() {
+        LocalDateTime now = LocalDateTime.of(2026,12,23,10,0);
+        for (String[] entry : new String[][]{
+                {"三月十日","2026-03-10"}, {"十一月二十日","2026-11-20"},
+                {"二月二号","2026-02-02"}, {"三月10日","2026-03-10"},
+                {"11月二十号","2026-11-20"}, {"十二 月 三十一 日","2026-12-31"},
+                {"2028年二月二十九日","2028-02-29"}, {"二〇二七年五月四日","2027-05-04"},
+                {"二零二四年二月二十九日","2024-02-29"}, {"二〇二七年5月4号","2027-05-04"}}) {
+            String text = entry[0] + "寄合同";
+            NoticeParser.Result r = NoticeParser.parseAt(text, now);
+            check(r.date.equals(entry[1]) && r.time.isEmpty() && r.title.equals("寄合同"), text + " -> " + r.date);
+            check(r.source.equals(text) && !r.reminderEnabled, text + " changed source or enabled reminder");
+            check(r.warning.contains("已过") == LocalDate.parse(entry[1]).isBefore(now.toLocalDate()), text + " date warning");
+        }
+        event("十二月二十三日（周三）下午三点开会","开会","2026-12-23","15:00","",15);
+        NoticeParser.Result conflict = NoticeParser.parseAt("十二月二十三日（周四）下午三点开会", now);
+        check(!conflict.reminderEnabled && conflict.warning.contains("冲突"), "conflicting calendar date and weekday");
+        for (String bad : new String[]{"十三月十日", "二月三十号", "2027年二月二十九日", "四月31日",
+                "二〇二七年二月二十九日", "〇〇〇〇年一月一日"}) {
+            NoticeParser.Result r = NoticeParser.parseAt(bad + "17:00寄合同", now);
+            check(r.date.isEmpty() && !r.reminderEnabled && r.warning.contains("日期无效"), bad + " invalid date");
+        }
+        event("补上上星期二缺的两张车票。","补上缺的两张车票","2026-12-15","","",0);
+        event("上上星期二缺的两张车票","缺的两张车票","2026-12-08","","",0);
+        event("下周四十点开会","开会","2026-12-31","10:00","",15);
+        for (String text : new String[]{"请把5号电池装进手电筒","乘12号线到地铁站","取17号柜里的包","开20号寄存柜","去8号储物柜拿球拍",
+                "11号房少一套床单","快递寄到新民路18号二楼","新民路 18号取件","12号3楼领快递",
+                "去五月一号楼", "去5月1号楼", "三月10号线换乘", "12月5号电池采购",
+                "三月十点开会","三月十天行程","一个月两天","一百二十天后复查"}) {
+            NoticeParser.Result r = NoticeParser.parseAt(text, now);
+            check(r.date.isEmpty() && !r.reminderEnabled, text + " -> unexpected date " + r.date);
+        }
+        event("明天买5号电池","买5号电池","2026-12-22","","",0);
+        event("五月一号线上开会","线上开会","2026-05-01","","",0);
+        event("12月3号二楼集合","二楼集合","2026-12-03","","",0);
+        event("5月1号 电池采购","电池采购","2026-05-01","","",0);
+        event("18号八点到机场","到机场","2026-12-18","08:00","",0);
+        event("我知道18号八点要到机场","我知道要到机场","2026-12-18","08:00","",0);
+        event("中山路18日开放","中山路开放","2026-12-18","","",0);
+        String glued = "申请截止2026-12-3017:00,系统里点提交。";
+        NoticeParser.Result deadline = NoticeParser.parseAt(glued, now);
+        check(deadline.date.equals("2026-12-30") && deadline.time.equals("17:00") && deadline.reminderEnabled
+                && deadline.source.equals(glued), "unambiguous adjacent date and clock");
+        check(deadline.title.equals("申请截止,系统里点提交"), "separator should not leak into title");
+        for (String text : new String[]{"2026-12-317:00", "2026-12-3017:0", "2026-12-3024:00",
+                "2026-12-3017:60", "2026-02-3017:00", "2026-12-3017:000", "2026-12-3017:00或18:00"}) {
+            NoticeParser.Result r = NoticeParser.parseAt(text + "寄合同", now);
+            check(!r.reminderEnabled && !r.warning.isEmpty(), text + " requires review");
+        }
+    }
+
+    private static void nonDateContexts() {
+        LocalDateTime now = LocalDateTime.of(2026,12,23,10,0);
+        for (String text : new String[]{"给手柄备一节5号的", "买两节 7号的备用", "收回23号球衣",
+                "保存9号小票", "请26号顾客签字", "借阅《今天的故事》", "订购B2024-11-09Z",
+                "每周三次练习", "上周四份合同", "适合7-8岁儿童", "取2/3杯清水",
+                "记录进度为7/12", "核对比分9-8", "把用量调为原先的1/2", "给明天出版社寄样书",
+                "查编号SC-2024-03-22", "查故障代码09-14", "卷宗号为2019/01/13", "编号是06-04-25",
+                "检查C2-06车位", "找15-09室", "在9号库", "走19号公路", "去8-11号铺",
+                "买2/3英寸接头", "试3/8螺口", "备3-6盒备用", "本周日均出单量", "这周一共三人", "上周三笔记录"}) {
+            NoticeParser.Result plain = NoticeParser.parseAt(text, now);
+            check(plain.date.isEmpty() && !plain.reminderEnabled, text + " -> unexpected date " + plain.date);
+            String dated = text + ",后天15:00再核对";
+            NoticeParser.Result mixed = NoticeParser.parseAt(dated, now);
+            check(mixed.date.equals("2026-12-25") && mixed.time.equals("15:00")
+                    && mixed.reminderEnabled && mixed.source.equals(dated), dated + " lost real date");
+        }
+        event("明天看《后天》","看《后天》","2026-12-22","","",0);
+        event("明天读《凌晨两点》","读《凌晨两点》","2026-12-22","","",0);
+        event("订购B2024-11-09Z","订购B2024-11-09Z","","","",0);
+        event("查编号SC-2024-03-22","查编号SC-2024-03-22","","","",0);
+        event("周五核对工单编号AB-2028-04-06","核对工单编号AB-2028-04-06","2026-12-25","","",0);
+        event("周日报到","报到","2026-12-27","","",0);
+        event("周一共同确认","共同确认","2026-12-21","","",0);
+        event("周三笔试","笔试","2026-12-23","","",0);
+        event("周三笔记归档","笔记归档","2026-12-23","","",0);
+        event("3/4处理报销","处理报销","2026-03-04","","",0);
+        event("9号库存盘点","库存盘点","2026-12-09","","",0);
+        check(NoticeParser.parseAt("每周一开会",now).date.equals("2026-12-28"), "weekday followed by an action");
+        check(NoticeParser.parseAt("下个月8号房东交钥匙",now).date.equals("2027-01-08"), "landlord following a date");
+        check(NoticeParser.parseAt("春节9号出发",now).date.equals("2026-12-09"), "节 without a quantity");
+        check(NoticeParser.parseAt("改回原来的6/20",now).date.equals("2026-06-20"), "rescheduling a real date");
+    }
+
     private static void trainingNotices() {
         String name = "2026年网络安全专题培训“数据保护与实践”";
         String place = "东校区图书馆北楼2层报告厅";
@@ -224,6 +308,8 @@ public final class NoticeParserTest {
                 "各位老师请注意：\n12月23日9:00召开课程建设会议。\n12月24日15:00召开教材评审会议。\n请按时出席。"})
             check(!NoticeParser.parse(unsafe, MONDAY).reminderEnabled,"review required for inconsistent notice");
         trainingNotices();
+        calendarDates();
+        nonDateContexts();
         System.out.println("PASS Android notice parser, " + checked + " checks");
         if (args.length == 0) return;
         int matches = 0, all = 0, count = 0;

@@ -16,11 +16,33 @@ import java.util.regex.Pattern;
 final class NoticeParser {
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT);
     private static final String NUMBER = "(?:[0-9]{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[零〇]?[零〇一二两三四五六七八九])";
+    private static final String NUMBER_START = "(?<![0-9零〇一二两三四五六七八九十百千万])";
+    private static final String YEAR = "(?:[0-9]{4}|[零〇一二三四五六七八九]{4})";
+    // Protect 五月一号楼 while allowing 五月一号线上开会 and 五月一号二楼集合.
+    private static final String ITEM = "楼|柜|(?:储物|寄存|快递|更衣)柜|教室|会议室|实验室|房(?![租贷东])|电池|公路|库(?!存)|铺";
+    private static final String CALENDAR_UNIT = "(?:日|号(?!" + ITEM + "|线(?![上下])|车厢))";
+    // A bare 号 can mark a street number, room, route or item instead of a day.
+    private static final String DAY_UNIT = "(?:日|(?<!(?:[路街巷弄园区村]|[大街]道|[0-9零〇一二两三四五六七八九十] ?节) ?[0-9]{1,2})号" +
+            "(?! *(?:" + ITEM + "|线|门|窗口|厅|桌|站|馆|机|店|座|车|球衣|小票|顾客|" + NUMBER + "[楼层室座])))";
+    private static final Pattern DOTTED_DATE = Pattern.compile("(?<![0-9])([0-9]{4})\\.([0-9]{1,2})\\.([0-9]{1,2})(?![0-9])");
+    private static final Pattern NON_TEMPORAL = Pattern.compile(
+            "《[^《》]*》|(?:大后天|后天|明天|今天)出版社" +
+            "|(?:周|星期|礼拜)(?:[一二三四五六](?:次|份|笔(?!试|记(?!录)))|一共(?!同|享|进)|日(?:均(?!可)|报[里中]))" +
+            "|(?<=[A-Za-z])[0-9]{4}[-./][0-9]{1,2}[-./][0-9]{1,2}(?=[A-Za-z])" +
+            // A label protects only the adjacent identifier, never the rest of the clause.
+            "|(?:编号|代码|卷宗号|档案号|工单号|序列号|型号) *(?:[为是:=] *)?(?:[A-Za-z]{1,8}[-/]?)?[0-9]{1,4}(?:[-./][0-9]{1,2}){1,2}(?![0-9])" +
+            "|(?<![0-9])(?<![0-9][-./])[0-9]{1,2}[-/][0-9]{1,2} *(?:英寸|毫米|厘米|螺口|车位|室(?![内外])|[盒瓶箱岁杯]|处(?!理|置))" +
+            "|(?:进度|比分|比例) *(?:卡在|[为是:=])? *[0-9]{1,2}[-/][0-9]{1,2}(?![0-9日号]|[-./][0-9])" +
+            "|[减降缩调增][到至为]原[来先有]的 *[0-9]{1,2}/[0-9]{1,2}(?![0-9日号]|[-./][0-9])");
     static final Pattern DATE = Pattern.compile(
-            "(?<![0-9.第])(?<![0-9]:)(?:([0-9]{4})[-/年])?([0-9]{1,2})[月/-]([0-9]{1,2})(?![0-9]| *页)[日号]?" +
-            "|(?<![0-9])(?:([下上本这])个?月 *)?([0-9]{1,2})(?:日|号(?!楼|线|门|房|窗口|车厢|教室|会议室|实验室|厅|桌|站|馆|机|店|座|柜|车))" +
-            "|(?:(下下|上上|上|下|本|这)个?)?(?:周|星期|礼拜)([一二三四五六日天])" +
-            "|(?<![0-9])(" + NUMBER + ")天后|大后天|后天|明天|今天|[今明](?=[早晚])");
+            "(?<![0-9.第])(?<![0-9]:)(?:(" + YEAR + ")[-/年])?([0-9]{1,2})[月/-]([0-9]{1,2})(?![0-9]| *页)" +
+            "(?: *" + CALENDAR_UNIT + "|(?! *[日号]))" +
+            "|(?<![0-9])(?:([下上本这])个?月 *)?([0-9]{1,2})" + DAY_UNIT +
+            // In 补上上星期二 the first 上 completes the verb 补上.
+            "|(?:(下下|(?<!补)上上|上|下|本|这)个?)?(?:周|星期|礼拜)([一二三四五六日天])" +
+            "|" + NUMBER_START + "(" + NUMBER + ")天后|大后天|后天|明天|今天|[今明](?=[早晚])" +
+            // Require both units here so that e.g. 三月十点 is not March 10.
+            "|" + NUMBER_START + "(?<![.第])(?<![0-9]:)(?:(" + YEAR + ") *年 *)?(" + NUMBER + ") *月 *(" + NUMBER + ") *" + CALENDAR_UNIT);
     private static final Pattern WEEK_NOTE = Pattern.compile("^ *\\( *[本这]?(?:周|星期)([一二三四五六日天]) *\\)");
     private static final Pattern ADDRESS = Pattern.compile("(?:[路街巷弄园区村道] *[0-9]+(?:-[0-9]+)?号|[0-9]+(?:-[0-9]+)?号(?:[0-9]+)?[楼座室])");
     private static final Pattern HEADING = Pattern.compile(
@@ -123,7 +145,7 @@ final class NoticeParser {
 
     // A concise model title or a separate heading can omit the only time cue.
     static String keepPeriod(String title, String source) {
-        List<MatchResult> periods = matches(PERIOD,source);
+        List<MatchResult> periods = matches(PERIOD,timingText(source));
         if (periods.size() != 1) return title;
         String word = periods.get(0).group();
         if (word.length() == 1) word += "上";
@@ -145,12 +167,18 @@ final class NoticeParser {
         return 1 + "一二三四五六日".indexOf(name.replace("天", "日"));
     }
 
+    // The two calendar formats capture (optional year, month, day) in consecutive groups.
+    private static int calendarYearGroup(MatchResult d) {
+        return d.group(2) != null ? 1 : d.group(10) != null ? 9 : 0;
+    }
+
     private static LocalDate day(MatchResult d, LocalDate today) {
         try {
-            if (d.group(2) != null) {
-                int year = d.group(1) == null ? today.getYear() : number(d.group(1));
+            int first = calendarYearGroup(d);
+            if (first != 0) {
+                int year = d.group(first) == null ? today.getYear() : number(d.group(first));
                 if (year <= 0) return null;
-                return LocalDate.of(year, number(d.group(2)), number(d.group(3)));
+                return LocalDate.of(year, number(d.group(first+1)), number(d.group(first+2)));
             }
             if (d.group(5) != null) {
                 int shift = "下".equals(d.group(4)) ? 1 : "上".equals(d.group(4)) ? -1 : 0;
@@ -200,15 +228,37 @@ final class NoticeParser {
         return result;
     }
 
+    // Keep all offsets intact so stripping a later date preserves titles, identifiers and ratios.
+    private static String timingText(String text) {
+        Matcher ignored = NON_TEMPORAL.matcher(text);
+        if (ignored.find()) {
+            StringBuilder masked = new StringBuilder(text);
+            do {
+                for (int i = ignored.start(); i < ignored.end(); i++) masked.setCharAt(i,'#');
+            } while (ignored.find());
+            text = masked.toString();
+        }
+        // Only a full calendar date may contain dots. 12.25 alone may be a price.
+        return text.indexOf('.') < 0 ? text : DOTTED_DATE.matcher(text).replaceAll("$1/$2/$3");
+    }
+
+    // NoticeFocus only needs the text used for date and clock matching.
     static String normalizeDates(String text, LocalDate today) {
+        return timingText(compactDates(text,today));
+    }
+
+    private static String compactDates(String text, LocalDate today) {
         String compact = text.replaceAll("(?<=\\d) +(?=[年月日点时分:])|(?<=[年月日点时:]) +(?=\\d)", "")
-                // Only a full calendar date may contain dots. 12.25 alone may be a price.
-                .replaceAll("(?<!\\d)(\\d{4}) *([./-]) *(\\d{1,2}) *\\2 *(\\d{1,2})(?!\\d)", "$1/$3/$4");
-        Matcher d = DATE.matcher(compact);
+                // Four digits before the colon give an unambiguous DD + HH.
+                .replaceAll("(?<![0-9.第])([0-9]{4}([-./])[0-9]{1,2}\\2[0-9]{2})(?=(?:[01][0-9]|2[0-3]):[0-5][0-9](?![0-9]|:[0-9]))", "$1 ")
+                .replaceAll("((?:周|星期|礼拜)[一二三四五六日天])(?=十[一二]?[点时])", "$1 ")
+                .replaceAll("(?<!\\d)(\\d{4}) *([./-]) *(\\d{1,2}) *\\2 *(\\d{1,2})(?!\\d)", "$1$2$3$2$4");
+        if (compact.indexOf('(') < 0) return compact;
+        Matcher d = DATE.matcher(timingText(compact));
         StringBuffer output = new StringBuffer();
         int cursor = 0;
         while (d.find()) {
-            if (d.start() < cursor || d.group(2) == null) continue;
+            if (d.start() < cursor || calendarYearGroup(d) == 0) continue;
             LocalDate date = day(d, today);
             Matcher note = WEEK_NOTE.matcher(compact).region(d.end(), compact.length());
             if (date != null && note.find() && weekday(note.group(1)) == date.getDayOfWeek().getValue()) {
@@ -246,11 +296,16 @@ final class NoticeParser {
             Matcher header = HEADING.matcher(s);
             if (header.find()) title = (header.group(1) != null ? header.group(1) : header.group(2)).trim();
         }
+        String timing = timingText(title);
         if (title.length() < 2 || title.length() > 120 || s.length() < 14 && location.isEmpty() ||
-                CANCEL.matcher(s).find() || DATE.matcher(title).find() || TIME.matcher(title).find() ||
+                CANCEL.matcher(s).find() || DATE.matcher(timing).find() || TIME.matcher(timing).find() ||
                 title.matches("^[,;:、。.!? ].*|.*[,;:、。!? ]$")) return "";
         int pos = s.indexOf(title);
         if (pos < 0 || ACTION.matcher(s.substring(0,pos) + s.substring(pos + title.length())).find()) return "";
+        if (s.length() <= 120 && location.isEmpty()) {
+            Matcher object = NON_TEMPORAL.matcher(s);
+            while (object.find()) if (!title.contains(object.group())) return "";
+        }
         int end=pos+title.length();
         if (end<s.length() && s.charAt(end)=='”' && title.lastIndexOf('“')>title.lastIndexOf('”')) title += "”";
         return title;
@@ -262,7 +317,7 @@ final class NoticeParser {
         if (structured && place.isEmpty() && fields.values[3].trim().length() >= 3) place = fields.single(3,0.05);
         if (place.length() < 2 || place.length() > 256 || TIME.matcher(place).find() ||
                 place.matches(".*(?:[,;。!?]|https?://|密码|会议号).*") || fields.values[0].contains(place)) return "";
-        if (DATE.matcher(maskAddress(place,place)).find()) return "";
+        if (DATE.matcher(timingText(maskAddress(place,place))).find()) return "";
         return place;
     }
 
@@ -284,13 +339,13 @@ final class NoticeParser {
     private static Result deadline(String source, String text, LocalDate today) {
         Result result = null;
         for (String clause : text.split("[,;。!?]| (?=[\\u4e00-\\u9fff]{1,16}截[止至])")) {
-            List<MatchResult> days = matches(DATE,clause);
+            List<MatchResult> days = matches(DATE,timingText(clause));
             if (days.isEmpty()) continue;
             if (days.size() > 1) return null;
             MatchResult d = days.get(0);
             String before = clause.substring(0,d.start()).trim();
             String after = clause.substring(d.end()).trim();
-            List<MatchResult> clocks = matches(TIME,after);
+            List<MatchResult> clocks = matches(TIME,timingText(after));
             if (clocks.size() > 1 || !clocks.isEmpty() && clocks.get(0).start() > 0) return null;
             if (!clocks.isEmpty()) after = after.substring(clocks.get(0).end()).trim();
             String action = after.replaceFirst("^(?:截止|(?:之前|以前|前)(?!台|往|期|端|沿|后|夕|[一二两三四五六七八九十0-9]))", "");
@@ -298,7 +353,7 @@ final class NoticeParser {
             LocalDate date = day(d,today);
             LocalTime time = clocks.isEmpty() ? null : time(clocks.get(0));
             if (result != null || date == null || date.isBefore(today) || !clocks.isEmpty() && time == null ||
-                    TIME.matcher(before).find()) return null;
+                    TIME.matcher(timingText(before)).find()) return null;
             String title = !action.trim().isEmpty() && before.matches("(?:请|务必|最迟|在|于| )*") ? action : text;
             result = new Result(source, cleanTitle(title), date, time, "", "有多个时间，已选明确的截止时间，请核对。");
         }
@@ -325,11 +380,12 @@ final class NoticeParser {
     static Result parseSingle(String source, LocalDateTime now, String heading, boolean work) {
         LocalDate today = now.toLocalDate();
         String normalized = NoticeFieldModel.normalize(source);
-        String s = normalizeDates(normalized,today);
+        String s = compactDates(normalized,today);
         NoticeFieldModel.Result fields = NoticeFieldModel.predict(source);
         boolean structured = !fields.single(1,1).isEmpty() && !fields.single(2,1).isEmpty();
         String location = chooseLocation(fields,s,structured);
-        List<MatchResult> days = matches(DATE,maskAddress(s,location)), clocks = matches(TIME,s), relative = matches(RELATIVE,s);
+        String timing = timingText(s);
+        List<MatchResult> days = matches(DATE,maskAddress(timing,location)), clocks = matches(TIME,timing), relative = matches(RELATIVE,timing);
         if (!relative.isEmpty()) {
             if (relative.size() > 1 || !days.isEmpty() || !clocks.isEmpty())
                 return new Result(source,s,null,null,"","有多个时间，请核对日期和时刻。");
@@ -366,7 +422,7 @@ final class NoticeParser {
                     "日期、星期或时刻有冲突，请核对。");
         }
         String warning = "";
-        List<MatchResult> periods = matches(PERIOD,s);
+        List<MatchResult> periods = matches(PERIOD,timing);
         MatchResult period = periods.isEmpty() ? null : periods.get(0);
         boolean estimatedEvent = false;
         if (d != null && date == null) warning = "日期无效，请核对。";
@@ -379,7 +435,7 @@ final class NoticeParser {
             else if (ESTIMATE.matcher(t.group()).find()) warning = "时刻为估算值，请核对。";
             else if (t.group(1) == null && clock.getHour() > 0 && clock.getHour() < 12 && !t.group().contains(":"))
                 warning = "请核对是上午还是下午。";
-        } else if (UNCERTAIN.matcher(s).find() || period != null && d == null) {
+        } else if (UNCERTAIN.matcher(timing).find() || period != null && d == null) {
             warning = "时刻不明确，请核对。";
         } else if (period != null) {
             String context = heading.isEmpty() ? s : heading + " " + s;
@@ -404,7 +460,11 @@ final class NoticeParser {
             String candidate = s;
             if (date != null) {
                 if (interval) candidate = candidate.substring(0,t.end()) + candidate.substring(clocks.get(1).end());
-                if (clock != null && t.start() > d.start()) candidate = without(candidate,t);
+                if (clock != null && t.start() > d.start()) {
+                    // Remove the separator between adjacent fields, including a space added by normalizeDates.
+                    int start = candidate.substring(d.end(), t.start()).trim().isEmpty() ? d.end() : t.start();
+                    candidate = candidate.substring(0,start) + candidate.substring(t.end());
+                }
                 candidate = without(candidate,d);
                 if (clock != null && t.start() < d.start()) candidate = without(candidate,t);
             }

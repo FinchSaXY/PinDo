@@ -9,12 +9,36 @@ namespace DeskCard
     {
         internal const int MaxLength = 4096;
         private const string Number = @"(?:[0-9]{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[零〇]?[零〇一二两三四五六七八九])";
+        private const string Year = @"(?:[0-9]{4}|[零〇一二三四五六七八九]{4})";
+        // Never read the tail of a longer numeral, e.g. 二十 in 一百二十天后.
+        private const string NumberStart = @"(?<![\d零〇一二两三四五六七八九十百千万])";
+        // With an explicit month, keep 一号楼 out but accept 一号去取件 and 一号线上开会.
+        private const string CalendarUnit = @"(?:日|号(?!楼|线(?![上下])|柜|(?:储物|寄存|快递|更衣)柜|教室|会议室|实验室|车厢|房(?![租贷东])|电池|铺|公路|库(?!存)))";
+        private const string OptionalCalendarUnit = @"(?: *" + CalendarUnit + @"|(?! *[日号]))";
+        // Require the day marker for Chinese numerals: 三月十点 specifies a clock.
+        private const string CalendarDate = NumberStart + @"(?<![.第])(?<!\d:)(?:(?<year>" + Year + @") *年 *)?" +
+            @"(?<month>" + Number + @") *月 *(?<day>" + Number + @") *" + CalendarUnit;
         private static readonly Regex Days = new Regex(
-            @"(?<![\d.第])(?<!\d:)(?:(?<year>[0-9]{4})[-/年])?(?<month>[0-9]{1,2})[月/-](?<day>[0-9]{1,2})(?!\d| *页)[日号]?" +
-            @"|(?<!\d)(?<year>[0-9]{4})\.(?<month>[0-9]{1,2})\.(?<day>[0-9]{1,2})(?!\d)[日号]?" +
-            @"|(?<!\d)(?:(?<monthShift>下|上|本|这)个?月 *)?(?<day>[0-9]{1,2})(?:日|号(?!楼|线|门|房|窗口|车厢|教室|会议室|实验室|厅|桌|站|馆|机|店|座|柜|车))" +
-            @"|(?:(?<week>下下|上上|上|下|本|这)个?)?(?:周|星期|礼拜)(?<dow>[一二三四五六日天])" +
-            @"|(?<!\d)(?<after>" + Number + @")天后|大后天|后天|明天|今天|[今明](?=[早晚])");
+            CalendarDate +
+            @"|(?<![\d.第])(?<!\d:)(?:(?<year>" + Year + @")[-/年])?(?<month>[0-9]{1,2})[月/-](?<day>[0-9]{1,2})(?!\d| *[页岁杯])" + OptionalCalendarUnit +
+            @"|(?<!\d)(?<year>[0-9]{4})\.(?<month>[0-9]{1,2})\.(?<day>[0-9]{1,2})(?!\d)" + OptionalCalendarUnit +
+            // A street can precede a house number. Do not block a date ending in 日.
+            @"|(?<!\d)(?:(?<monthShift>下|上|本|这)个?月 *)?(?<day>[0-9]{1,2})" +
+            @"(?:日|(?<!(?:[路街巷村弄园区]|[大街]道|[0-9零〇一二两三四五六七八九十] *节) *[0-9]{1,2})号" +
+            @"(?! *(?:楼|线|门|房(?![租贷东])|窗口|教室|会议室|实验室|厅|桌|站|馆|机|店|座|柜|(?:储物|寄存|快递|更衣)柜|车|电池|球衣|小票|顾客|" +
+            @"铺|公路|库(?!存)|" + Number + @"[楼层室座])))" +
+            // 补上 / 上星期二 keeps the first 上 in the verb.
+            @"|(?:(?<week>下下|(?<!补)上上|上|下|本|这)个?)?(?:周|星期|礼拜)(?<dow>[一二三四五六日天])" +
+            // Exclude weekly counts and statistics without suppressing 周一共同 or 周三笔试.
+            @"(?!次|份|笔(?!试|记)|(?<=一)共(?!同|享|进)|(?<=日)(?:均(?!可)|报[里中]))" +
+            @"|" + NumberStart + @"(?<after>" + Number + @")天后|(?:大后天|后天|明天|今天)(?!出版社)|[今明](?=[早晚])");
+        private static readonly Regex NonSchedule = new Regex(
+            @"《[^《》]*》|[A-Za-z]\d{4}[-./]\d{1,2}[-./]\d{1,2}[A-Za-z]" +
+            // A code may itself look like a date. Stop at the last numeric part.
+            @"|(?:编号|代码|卷宗号|档案号|工单号|序列号|型号) *(?:[为是:=] *)?(?:[A-Za-z]{1,8}[-/]?)?\d{1,4}(?:[-/]\d{1,2}){1,2}(?!\d)" +
+            @"|(?<!\d)(?<!\d[-./])\d{1,2}[-/]\d{1,2} *(?:英寸|毫米|厘米|螺口|车位|室(?![内外])|[盒瓶箱岁杯]|处(?![理置]))" +
+            @"|(?:(?:进度|比分|比例) *(?:卡在|[为是:=])? *\d{1,2}[-/]\d{1,2}" +
+            @"|[减降缩调增][到至为](?:原来|原先|原有)的 *\d{1,2}/\d{1,2})(?!\d|[日号]|[-./]\d)");
         private static readonly Regex Times = new Regex(
             // A period word can immediately follow the last digit of a calendar date.
             // Counts like “一点资料” only exclude a bare hour, never “下午一点”.
@@ -25,7 +49,7 @@ namespace DeskCard
             @")(?::(?<minute>[0-9]{2})(?!\d)|[点时](?!间|候|时间|意见|建议|要求|问题|注意|说明|内容|钟后)" +
             @"(?:(?<part>半|一刻|三刻)|(?<minute>" + Number + @")分|(?<minute>[0-9]{1,2}|[一二三四五]?十[一二三四五六七八九]?|[零〇][一二三四五六七八九])|钟)?)(?<approx>左右|前后)?");
         private static readonly Regex BroadPeriod = new Regex(@"早上|上午|中午|下午(?!茶)|傍晚|晚上|(?<=[今明])[早晚]");
-        private static readonly Regex UnclearTime = new Regex(@"下班|周末|月底|稍后|凌晨|待定");
+        private static readonly Regex UnclearTime = new Regex(@"下班|周末|月底|稍后|凌晨|待定|(?<!\d)\d{4}([-./])\d{1,2}\1\d{3,4}:");
         private static readonly Regex Relative = new Regex(@"(?<!\d)(半|" + Number + @")(?:个)?(小时|分钟)后");
         private const string NotUrgent = @"不(?:用|要|必|太|算|需要)?(?:着急|紧急|加急|急)|别着急";
         private static readonly Regex Contact = new Regex(
@@ -149,11 +173,17 @@ namespace DeskCard
                 TaskReminders.IsEvent(context, context);
         }
 
+        // Keep offsets into the unmodified title. 明天看《后天》 has one date.
+        private static string ScheduleText(string text)
+        {
+            return NonSchedule.Replace(text, match => new string('_', match.Length));
+        }
+
         // The title carries the selected task's period. Other lines in the source
         // may refer to sign-in, a different activity or an unrelated deadline.
         internal static string TaskPeriod(string title)
         {
-            var period = BroadPeriod.Match(title ?? "");
+            var period = BroadPeriod.Match(ScheduleText(title ?? ""));
             return period.Success && !period.NextMatch().Success ? period.Value : "";
         }
 
@@ -222,8 +252,11 @@ namespace DeskCard
         {
             string value = Regex.Replace(source, @"(?<=\d) +(?=[年月日点时分:])|(?<=[年月日点时:]) +(?=\d)", "");
             value = Regex.Replace(value, @"(早上|上午|中午|下午|晚上|傍晚) *: *(?=\d)", "$1");
+            // Only DDHH:mm has an unambiguous split. Leave DHH:mm / DDH:mm alone.
+            value = Regex.Replace(value, @"(?<![\d.第])([0-9]{4}([-./])[0-9]{1,2}\2[0-9]{2})(?=(?:[01][0-9]|2[0-3]):[0-5][0-9](?!\d|:\d))", "$1 ");
+            value = Regex.Replace(value, @"((?:周|星期|礼拜)[一二三四五六日天])(?=十[一二]?[点时])", "$1 ");
             value = Regex.Replace(value, @"(?<!\d)(\d{4}) *([./-]) *(\d{1,2}) *\2 *(\d{1,2})(?!\d)", "$1$2$3$2$4");
-            value = Regex.Replace(value, @"(?<date>(?:\d{4}年)?\d{1,2}月\d{1,2}日|(?:\d{4}[-/])?\d{1,2}[-/]\d{1,2}|\d{4}\.\d{1,2}\.\d{1,2}) *\( *(?:本|这|下)?(?:周|星期)(?<weekday>[一二三四五六日天]) *\)",
+            value = Regex.Replace(value, @"(?<date>" + CalendarDate + @"|(?:\d{4}[-/])?\d{1,2}[-/]\d{1,2}|\d{4}\.\d{1,2}\.\d{1,2}) *\( *(?:本|这|下)?(?:周|星期)(?<weekday>[一二三四五六日天]) *\)",
                 delegate(Match note) {
                     string dateText = note.Groups["date"].Value;
                     var match = Days.Match(dateText);
@@ -264,9 +297,10 @@ namespace DeskCard
             var contact = Contact.Match(s);
             if (contact.Success) item.ContactName = contact.Groups[1].Value;
             var fields = NoticeFieldModel.Predict(text);
-            var d = Days.Match(CalendarText(s, fields));
-            var t = Times.Match(s);
-            var r = Relative.Match(s);
+            string schedule = ScheduleText(s);
+            var d = Days.Match(CalendarText(schedule, fields));
+            var t = Times.Match(schedule);
+            var r = Relative.Match(schedule);
             bool removedDate = false;
             bool overlap = d.Success && t.Success && t.Index < d.Index + d.Length && d.Index < t.Index + t.Length;
             bool many = overlap || d.NextMatch().Success || t.NextMatch().Success || r.NextMatch().Success || (r.Success && (d.Success || t.Success));
@@ -289,6 +323,15 @@ namespace DeskCard
                 if (!many || interval || singleNotice)
                 {
                     extractedTitle = NoticeTitle(fields, s, item);
+                    // A model title can still truncate a code at its date-like part.
+                    // Keep the instruction if the protected text would be lost.
+                    if (schedule != s && extractedTitle.Length != 0)
+                        foreach (Match span in NonSchedule.Matches(s))
+                            if (!extractedTitle.Contains(span.Value) && !(item.Location ?? "").Contains(span.Value))
+                            {
+                                extractedTitle = "";
+                                break;
+                            }
                     if (interval && extractedTitle.Length != 0) many = false;
                 }
             }
@@ -320,7 +363,7 @@ namespace DeskCard
                     if (!item.DueDate.HasValue) warning = "日期无效，请核对";
                 }
                 TimeSpan? clock = null;
-                Match period = BroadPeriod.Match(s);
+                Match period = BroadPeriod.Match(schedule);
                 bool approximateClock = false;
                 if (period.Success && (period.NextMatch().Success ||
                     (t.Success && (period.Index < t.Index || period.Index >= t.Index + t.Length))))
@@ -337,7 +380,7 @@ namespace DeskCard
                 }
                 else if (warning == "")
                 {
-                    if (UnclearTime.IsMatch(s) || (period.Success && (!item.DueDate.HasValue || Regex.IsMatch(s, @"\d *:"))))
+                    if (UnclearTime.IsMatch(schedule) || (period.Success && (!item.DueDate.HasValue || Regex.IsMatch(schedule, @"\d *:"))))
                         warning = "时间不明确，请核对";
                     else if (period.Success && !work && CanEstimateEventTime(s, heading))
                     {
@@ -354,13 +397,20 @@ namespace DeskCard
                         if (taskPeriod.Length == 1) s = s.Insert(period.Index + 1, "上");
                     }
                 }
-                if (clock.HasValue) item.DueTime = clock.Value.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
+                if (clock.HasValue && (!d.Success || item.DueDate.HasValue))
+                    item.DueTime = clock.Value.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
                 if (warning == "" && item.DueDate.HasValue)
                 {
                     removedDate = true;
                     // Remove by original offsets: re-matching could join unrelated numbers.
-                    if (t.Success && t.Index > d.Index) s = s.Remove(t.Index, t.Length);
-                    s = s.Remove(d.Index, d.Length);
+                    int dateLength = d.Length;
+                    if (t.Success && t.Index > d.Index)
+                    {
+                        // Also remove the separator inserted between a date and a clock.
+                        if (t.Index == d.Index + dateLength + 1 && s[t.Index - 1] == ' ') dateLength++;
+                        s = s.Remove(t.Index, t.Length);
+                    }
+                    s = s.Remove(d.Index, dateLength);
                     if (t.Success && t.Index < d.Index) s = s.Remove(t.Index, t.Length);
                     bool past = clock.HasValue ? item.DueDate.Value.Add(clock.Value) < now : item.DueDate.Value < now.Date;
                     if (estimatedEvent || approximateClock)
