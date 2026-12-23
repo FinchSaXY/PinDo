@@ -2,8 +2,6 @@
 
 <h1 align="center">PinDo</h1>
 
-<p align="center"><a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT%20%2B%20NO%20CLAUDE-c83c32" alt="MIT + NO CLAUDE (MITNC-1.0)"></a></p>
-
 <p align="center"><strong>一张几乎不用打理的桌面清单</strong></p>
 
 <p align="center">收到通知，选中文字就能一键添加。设置好每日更新后，你照常写工作笔记，AI 帮你补充待办、更新任务状态。<br>
@@ -149,3 +147,7 @@ PinDo 只创建一条「项目管理培训」待办，时间为明天 **14:00**�
 | 回到「全部」，输入「明早买燕麦片」 | 根据共同的「麦片」推荐「早餐」。 |
 
 已完成的主任务仍可参与匹配。新分类下暂无任务时，标题中的分类名也可用于匹配。自动推荐的结果不计入手动选择记录。删除任务或分类后，相应记录不再参与推荐。开启坚果云同步后，分类选择记录随任务同步。[匹配方法与内置模型](模型/README.md)
+
+---
+
+© 2026 PinDo Contributors · [MITNC-1.0](LICENSE)
