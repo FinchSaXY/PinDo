@@ -16,7 +16,7 @@ $apk = "PinDo-v$version-Android.apk"
 $base = "https://github.com/FinchSaXY/PinDo/releases/download/v$version"
 $files = [ordered]@{
     '源码/AppBrand.cs' = @("PinDo $version", "AssemblyVersion(`"$version.0`")", "AssemblyFileVersion(`"$version.0`")", "AssemblyInformationalVersion(`"$version`")")
-    'README.md' = @("Windows 与安卓 · v$version", "下载安卓 $version", "下载 Windows $version", "$base/$win", "$base/$apk", "/releases/tag/v$version")
+    'README.md' = @("**$version 更新**", "docs/release-v$version.md", "Windows 与安卓 · v$version", "下载安卓 $version", "下载 Windows $version", "$base/$win", "$base/$apk", "/releases/tag/v$version")
     '安卓/使用说明.md' = @("PinDo 安卓 $version", "内部版本号 $code", "$base/$apk", "$base/SHA256SUMS.txt")
     'docs/getting-started.md' = @("$base/$win", "$base/$apk", "$base/SHA256SUMS.txt")
     'docs/preview-0.5.md' = @("PinDo Windows $version", "安卓 $version", "$base/$win")
@@ -39,13 +39,20 @@ foreach ($file in $files.Keys) {
     # Preserve the original BOM, line endings and all non-version text.
     $original = $utf8.GetString([IO.File]::ReadAllBytes($path))
     $text = $original
-    if ($file -eq '源码/AppBrand.cs') {
+    # 本地安装包链接和首页摘要也应跟随当前版本。保留历史版本的迁移与许可说明。
+    if ($file -eq 'README.md') {
+        $text = $text -replace "(?<=\*\*)$number(?= 更新\*\*)", $version
+        $text = $text -replace "(?<=docs/release-v)$number(?=\.md\))", $version
+        $text = $text -replace "(?<=\.\./开源发布/v)$number(?=/)", $version
+    } elseif ($file -eq '源码/AppBrand.cs') {
         $text = $text -replace "(?<=Assembly(?:File)?Version\(`")$number\.\d+", "$version.0"
         $text = $text -replace "(?<=AssemblyInformationalVersion\(`")$number", $version
     } elseif ($file.EndsWith('/manifest.json')) {
         $text = $text -replace "(?<=`"version`": `")$number", $version
     } elseif ($file -eq '安卓/使用说明.md') {
         $text = $text -replace '(?<=内部版本号 )\d+', $code
+        $text = $text -replace "(?<=安装本地 )$number(?= 正式版)", $version
+        $text = $text -replace '(?<=版本代码 )\d+(?=）)', $code
     }
     $text = $text -replace "(?<=文件版本 )$number\.\d+", "$version.0"
     $text = $text -replace "(?<=PinDo-v|/releases/(?:download|tag)/v|[> ·]v|PinDo |(?<!从 )(?:安卓 |Android |Windows ))$number(?!\d)", $version

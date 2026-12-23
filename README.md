@@ -19,16 +19,16 @@
 
 **免费使用，源码可查 · 无需注册 PinDo · 通知识别和分类推荐无需 API 密钥**
 
-<p align="center">Windows 与安卓 · v0.5.6　·　<a href="https://github.com/FinchSaXY/PinDo/releases/latest">查看最新发布</a></p>
+<p align="center">Windows 与安卓 · v0.5.7　·　<a href="https://github.com/FinchSaXY/PinDo/releases/latest">查看最新发布</a></p>
 
-**0.5.6 更新**　“下个星期四”和“下周四”都能定位到下一周。新版改进了离线日期提取与分类推荐，已完成任务会排到当前分类下方。[查看更新说明](docs/release-v0.5.6.md)
+**0.5.7 更新**　电脑和手机都支持中文年月日，能拆分连写的日期与时刻，并减少把电池型号、门牌号和工单编号当成日期的情况。沿用约 115 KB 的离线字段模型。[查看更新说明](docs/release-v0.5.7.md)
 
 ## 下载与上手
 
 <p align="center">
-  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.6/PinDo-v0.5.6-Windows.zip">下载 Windows 0.5.6（ZIP）</a></strong>　·
-  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.6/PinDo-v0.5.6-Android.apk">下载安卓 0.5.6（APK）</a></strong>　·
-  <a href="https://github.com/FinchSaXY/PinDo/releases/tag/v0.5.6">v0.5.6 更新说明与校验值</a>
+  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.7/PinDo-v0.5.7-Windows.zip">下载 Windows 0.5.7（ZIP）</a></strong>　·
+  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.7/PinDo-v0.5.7-Android.apk">下载安卓 0.5.7（APK）</a></strong>　·
+  <a href="https://github.com/FinchSaXY/PinDo/releases/tag/v0.5.7">v0.5.7 更新说明与校验值</a>
 </p>
 
 <p align="center">
