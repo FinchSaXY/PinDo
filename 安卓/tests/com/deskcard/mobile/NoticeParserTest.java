@@ -144,6 +144,20 @@ public final class NoticeParserTest {
         event("关于提交会议材料的通知\n各位同事：\n请大家于明天下午提交会议材料。\n谢谢配合。",
                 "下午提交会议材料","2026-12-22","","",0);
         event("下周二晚上七点一刻提交报告","提交报告","2026-12-29","19:15","",0);
+        for (String weekday : new String[]{"下个星期四", "下个周四", "下个礼拜四", "下周四"}) {
+            event(weekday + "开会","开会","2026-12-31","","",0);
+            event(weekday + "下午三点开会","开会","2026-12-31","15:00","",15);
+        }
+        event("这个星期四开会","开会","2026-12-24","","",0);
+        event("上个星期四开会","开会","2026-12-17","","",0);
+        event("下下个星期四开会","开会","2027-01-07","","",0);
+        event("周四开会","开会","2026-12-24","","",0);
+        NoticeParser.Result sunday = NoticeParser.parse("下个星期一开会", MONDAY.plusDays(6));
+        check(sunday.date.equals("2026-12-28") && sunday.title.equals("开会"), "next Monday on Sunday");
+        NoticeParser.Result sameDay = NoticeParser.parse("下个星期四开会", LocalDate.of(2026,12,31));
+        check(sameDay.date.equals("2027-01-07"), "next Thursday across New Year");
+        check(!NoticeParser.DATE.matcher("个星期四").matches(),
+                "a bare classifier must not become part of the weekday");
         event("今天提交材料","提交材料","2026-12-21","","",0);
         event("明天整理会议纪要","整理会议纪要","2026-12-22","","",0);
         event("明天上午10点到东楼3楼302室领取会议材料","领取会议材料","2026-12-22","10:00","东楼3楼302室",0);

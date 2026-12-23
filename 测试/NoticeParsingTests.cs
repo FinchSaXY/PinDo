@@ -44,6 +44,15 @@ namespace DeskCard
 
         public static int Main()
         {
+            // The optional classifier belongs to the week prefix, never to the title.
+            Expect("下个星期四开会", "2026-12-31", null, false, "开会", false);
+            Expect("下个周四开会", "2026-12-31", null, false, "开会", false);
+            Expect("下个礼拜四下午三点半开会", "2026-12-31", "15:30", false, "开会", true);
+            Expect("下下个星期四开会", "2027-01-07", null, false, "开会", false);
+            Expect("这个星期四开会", "2026-12-24", null, false, "开会", false);
+            Expect("上个星期四开会", "2026-12-17", null, true, "开会", false);
+            Expect("下周四开会", "2026-12-31", null, false, "开会", false);
+            Expect("周四开会", "2026-12-24", null, false, "开会", false);
             CheckEvent("现定于12月30日（周三）14:20开展我校2026年岗位技能培训“共绘项目蓝图”",
                 "2026年岗位技能培训“共绘项目蓝图”", "", new DateTime(2026,12,30,14,20,0));
             CheckEvent("定于2026/12/29上午9点45分，在东楼3楼306室进行年度协作大会",
