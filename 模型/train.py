@@ -298,7 +298,8 @@ def report(rows, model, packed, results, records):
         '运行 `python train.py --check` 重新计算并比对结果，不覆盖文件。'
         'Windows 可加 `--verify-dotnet` 编译并核对两端预测。使用 Python 3.10 以上标准库，'
         '验证 C# 时需要 .NET Framework 4.8。重新训练后运行 `../安卓/ExportNoticeWeights.ps1` 同步安卓权重，构建 APK 时也会自动同步。', '',
-        f'- 训练数据包括下面的公开材料，以及 {len(rows)//len(FRAMES)} 个手写动作或短语与 {len(FRAMES)} 种句式组成的 {len(rows):,} 条合成短消息，每类 {len(rows)//3:,} 条。程序不会读取个人清单或剪贴板进行训练。',
+        '- 0.5.6 使用 5 万条不同文本训练分类增量，保留原分类权重，新增 1,742 个特征。开源包提供冻结的 [增量系数](category-extra.tsv)。以下步骤重训基础模型，再加载这些系数。',
+        f'- 基础训练数据包括下面的公开材料，以及 {len(rows)//len(FRAMES)} 个手写动作或短语与 {len(FRAMES)} 种句式组成的 {len(rows):,} 条合成短消息，每类 {len(rows)//3:,} 条。程序不会读取个人清单或剪贴板进行训练。',
         '- 例如「带麦片」和「买麦片」都有「麦片」这个特征。只在句式与动作拼接后出现的片段不入词表。每个命中的片段只计一次，将它对三个类别的权重分别相加，再用 softmax 算出分值。短语覆盖有限，不能从「带」推断出任意物品的用途。',
         f'- 字符一至三元组，三分类逻辑回归。训练 10 轮，随机种子 {SEED}，保留 {len(model):,} 个特征。每个系数乘 {SCALE} 后量化为 16 位有符号整数。',
         f'- 内嵌权重及词表共 {len(packed):,} 字节，SHA-256 为 `{digest}`。',
@@ -354,6 +355,12 @@ def main():
     official = [(r[field], LABELS.index(r['label'])) for r in records
                 if r['split'] == 'train' for field in ('excerpt', 'task')]
     model = train(rows, official)
+    # Frozen additive vocabulary. Keep the original examples and coefficients intact.
+    for line in (HERE / 'category-extra.tsv').read_text(encoding='utf-8').splitlines():
+        token, a, b, c = line.split('\t')
+        if token in model:
+            raise ValueError(f'Duplicate feature {token}')
+        model[token] = (int(a), int(b), int(c))
     packed, source = export(model)
     held = [(msg, label) for label, msg in (line.split('\t') for line in
             (HERE / 'holdout.tsv').read_text(encoding='utf-8-sig').splitlines() if line)]

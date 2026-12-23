@@ -8,10 +8,10 @@ PinDo 能从一条通知里提取时间和地点，也能把一句话变成待�
 
 ## 选对下载文件
 
-- **Windows**　下载 [Windows 0.5.5 压缩包](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.5/PinDo-v0.5.5-Windows.zip)，右键选「全部解压」，放到自己能写入的固定文件夹。进入解压后的「划词预览版」文件夹，双击 `PinDo-Preview.exe`。建议使用 Windows 10 或 11，需要 .NET Framework 4.8。请保留程序旁的 `PinDo-Preview-Data` 文件夹。
-- **Android**　用 Android 8.0 或更高版本的手机打开[安卓 0.5.5 安装包](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.5/PinDo-v0.5.5-Android.apk)，下载后在「下载」中点 APK 安装。手机上的看板在应用内打开，当前版本没有桌面小组件。
+- **Windows**　下载 [Windows 0.5.6 压缩包](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.6/PinDo-v0.5.6-Windows.zip)，右键选「全部解压」，放到自己能写入的固定文件夹。进入解压后的「划词预览版」文件夹，双击 `PinDo-Preview.exe`。建议使用 Windows 10 或 11，需要 .NET Framework 4.8。请保留程序旁的 `PinDo-Preview-Data` 文件夹。
+- **Android**　用 Android 8.0 或更高版本的手机打开[安卓 0.5.6 安装包](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.6/PinDo-v0.5.6-Android.apk)，下载后在「下载」中点 APK 安装。手机上的看板在应用内打开，当前版本没有桌面小组件。
 
-发布页里的 `Source code` 是给开发者的源码。Windows 版未做 Authenticode 签名。可在下载目录打开 PowerShell，运行下面的命令，把对应文件的 SHA-256 与[发布页校验值](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.5/SHA256SUMS.txt)逐字比对，大小写不影响结果。若不一致，请勿使用。
+发布页里的 `Source code` 是给开发者的源码。Windows 版未做 Authenticode 签名。可在下载目录打开 PowerShell，运行下面的命令，把对应文件的 SHA-256 与[发布页校验值](https://github.com/FinchSaXY/PinDo/releases/download/v0.5.6/SHA256SUMS.txt)逐字比对，大小写不影响结果。若不一致，请勿使用。
 
 ```powershell
 Get-FileHash .\PinDo-v*-* -Algorithm SHA256

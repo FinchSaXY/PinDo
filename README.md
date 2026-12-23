@@ -19,14 +19,16 @@
 
 **免费使用，源码可查 · 无需注册 PinDo · 通知识别和分类推荐无需 API 密钥**
 
-<p align="center">Windows 与安卓 · v0.5.5　·　<a href="https://github.com/FinchSaXY/PinDo/releases/latest">查看最新发布</a></p>
+<p align="center">Windows 与安卓 · v0.5.6　·　<a href="https://github.com/FinchSaXY/PinDo/releases/latest">查看最新发布</a></p>
+
+**0.5.6 更新**　“下个星期四”和“下周四”都能定位到下一周。新版改进了离线日期提取与分类推荐，已完成任务会排到当前分类下方。[查看更新说明](docs/release-v0.5.6.md)
 
 ## 下载与上手
 
 <p align="center">
-  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.5/PinDo-v0.5.5-Windows.zip">下载 Windows 0.5.5（ZIP）</a></strong>　·
-  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.5/PinDo-v0.5.5-Android.apk">下载安卓 0.5.5（APK）</a></strong>　·
-  <a href="https://github.com/FinchSaXY/PinDo/releases/tag/v0.5.5">v0.5.5 更新说明与校验值</a>
+  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.6/PinDo-v0.5.6-Windows.zip">下载 Windows 0.5.6（ZIP）</a></strong>　·
+  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.6/PinDo-v0.5.6-Android.apk">下载安卓 0.5.6（APK）</a></strong>　·
+  <a href="https://github.com/FinchSaXY/PinDo/releases/tag/v0.5.6">v0.5.6 更新说明与校验值</a>
 </p>
 
 <p align="center">
@@ -94,7 +96,7 @@ Windows 使用 C# 和 WPF，Android 使用 Java 原生界面。参见[构建与�
 
 PinDo 当前源码采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。这份[自定义许可](https://github.com/the-shop/mitnc)将 Anthropic 及条款列明的关联方排除在授权范围外。独立开发者仍可为自己的项目选择开发工具。再分发时须保留版权声明、许可文本和第 2 条限制。
 
-[已发布的 v0.5.5](https://github.com/FinchSaXY/PinDo/blob/v0.5.5/LICENSE) 及更早版本沿用各自发布时的许可。
+[v0.5.5](https://github.com/FinchSaXY/PinDo/blob/v0.5.5/LICENSE) 及更早版本沿用各自发布时的许可。
 
 公开通知样本标明来源，第三方原文的权利归原权利人所有。Android 包含 Gson 2.10，详见[第三方声明](THIRD-PARTY-NOTICES.txt)和 [Apache 2.0 许可证](LICENSE-Apache-2.0.txt)。
 
