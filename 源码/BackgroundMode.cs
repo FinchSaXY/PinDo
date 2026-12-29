@@ -381,7 +381,7 @@ namespace DeskCard
 
         private static bool PositionWindow(IntPtr handle, IntPtr after, uint flags)
         {
-            // Preserve the hidden owner used by WPF when ShowInTaskbar is false.
+            // Reposition without activating the board or moving any owned windows.
             return SetWindowPos(handle, after, 0, 0, 0, 0, PositionFlags | flags);
         }
 

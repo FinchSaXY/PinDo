@@ -25,6 +25,7 @@ $suites = [ordered]@{
     NoticeParsingTests = 'DeskCard.NoticeParsingTests'
     NoticeFocusTests = 'DeskCard.NoticeFocusTests'
     TaskReminderTests = 'DeskCard.TaskReminderTests'
+    TaskbarTests = 'TaskbarTests'
     ReminderEditorTests = 'DeskCard.TaskEditor'
     QtMenuRegression = 'DeskCard.QtMenuRegression'
     SelectionIntegration = 'DeskCard.TaskCardWindow'

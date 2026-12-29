@@ -193,8 +193,9 @@ namespace DeskCard
             Foreground = colors.Ink;
             WindowStartupLocation = WindowStartupLocation.Manual;
             WindowStyle = WindowStyle.None;
-            ResizeMode = ResizeMode.NoResize;
-            ShowInTaskbar = false;
+            ResizeMode = ResizeMode.CanMinimize;
+            ShowInTaskbar = true;
+            Activated += RestoreCollapsedBoard;
             AllowsTransparency = true;
             Background = Clear;
             UseLayoutRounding = true;
@@ -879,6 +880,18 @@ namespace DeskCard
             Top = Math.Max(workArea.Top, workArea.Bottom - Height - 10);
             Topmost = true;
             expandButton.Focus();
+        }
+
+        private void RestoreCollapsedBoard(object sender, EventArgs args)
+        {
+            if (!collapsed) return;
+            // Allow Windows to finish restoring a minimized window before resizing it.
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                if (collapsed && IsActive && IsVisible && IsEnabled && WindowState == WindowState.Normal &&
+                    !IsBackgroundMode && !OwnedWindows.Cast<Window>().Any(window => window.IsVisible))
+                    Reveal();
+            }));
         }
 
         internal void Reveal()
