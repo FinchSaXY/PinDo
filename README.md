@@ -17,16 +17,16 @@
 
 **免费使用，源码可查 · 无需注册 PinDo · 通知识别和分类推荐无需 API 密钥**
 
-<p align="center">Windows 与安卓 · v0.5.9　·　<a href="https://github.com/FinchSaXY/PinDo/releases/latest">查看最新发布</a></p>
+<p align="center">Windows 与安卓 · v0.5.10　·　<a href="https://github.com/FinchSaXY/PinDo/releases/latest">查看最新发布</a></p>
 
-**0.5.9 更新**　电脑可监听坚果云本地目录，手机在打开或修改时检查更新。两端先比对文件版本，没改动就不用重下任务文件。[查看更新说明](docs/release-v0.5.9.md)
+**0.5.10 更新**　Windows 任务栏现在会显示 PinDo 图标。可以直接最小化、恢复看板，也可以右键把图标固定到任务栏。右下角的托盘图标仍然保留。[查看更新说明](docs/release-v0.5.10.md)
 
 ## 下载与上手
 
 <p align="center">
-  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.9/PinDo-v0.5.9-Windows.zip">下载 Windows 0.5.9（ZIP）</a></strong>　·
-  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.9/PinDo-v0.5.9-Android.apk">下载安卓 0.5.9（APK）</a></strong>　·
-  <a href="https://github.com/FinchSaXY/PinDo/releases/tag/v0.5.9">v0.5.9 更新说明与校验值</a>
+  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.10/PinDo-v0.5.10-Windows.zip">下载 Windows 0.5.10（ZIP）</a></strong>　·
+  <strong><a href="https://github.com/FinchSaXY/PinDo/releases/download/v0.5.10/PinDo-v0.5.10-Android.apk">下载安卓 0.5.10（APK）</a></strong>　·
+  <a href="https://github.com/FinchSaXY/PinDo/releases/tag/v0.5.10">v0.5.10 更新说明与校验值</a>
 </p>
 
 <p align="center">
