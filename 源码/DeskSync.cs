@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using System.Xml;
 
@@ -16,6 +17,7 @@ namespace DeskCard
         internal string Document;
         internal int Conflicts;
         internal bool NeedsPublish;
+        internal Dictionary<string, long> VerifiedFiles;
     }
 
     internal sealed class DeskSync
@@ -30,7 +32,8 @@ namespace DeskCard
         private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
         private static readonly byte[] ListingRequest = Utf8.GetBytes(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
-            "<propfind xmlns=\"DAV:\"><prop><getetag/></prop></propfind>");
+            "<propfind xmlns=\"DAV:\"><prop><getetag/><getlastmodified/><getcontentlength/></prop></propfind>");
+        private static readonly TimeSpan MetadataLifetime = TimeSpan.FromHours(6);
 
         private sealed class Revision
         {
@@ -39,17 +42,44 @@ namespace DeskCard
             internal object Value;
         }
 
-        private sealed class RemoteFile
+        private sealed class FileProperties
         {
             internal string Etag;
+            internal DateTime? Modified;
+            internal long? Length;
+
+            internal bool HasMetadata { get { return Modified.HasValue && Length.HasValue; } }
+
+            internal string MetadataKey(string device)
+            {
+                if (Etag != null || !HasMetadata) return null;
+                return string.Format(CultureInfo.InvariantCulture, "{0}/{1}/{2}", device, Modified.Value.Ticks, Length.Value);
+            }
+        }
+
+        private sealed class RemoteFile
+        {
+            internal FileProperties Properties;
             internal string Document;
+            internal DateTime DownloadedUtc;
+
+            internal bool Matches(FileProperties listed, DateTime now)
+            {
+                if (listed.Etag != null || Properties.Etag != null)
+                    return listed.Etag != null && listed.Etag == Properties.Etag;
+                // DAV timestamps can have one-second precision. Bound missed same-size edits,
+                // measuring from the GET itself, never from a later cache hit.
+                return listed.HasMetadata && listed.Modified == Properties.Modified && listed.Length == Properties.Length &&
+                    now >= DownloadedUtc && now - DownloadedUtc < MetadataLifetime;
+            }
         }
 
         private readonly Uri folder;
         private readonly string authorization;
+        private readonly Func<DateTime> utcNow;
         private readonly Dictionary<string, RemoteFile> cache = new Dictionary<string, RemoteFile>(StringComparer.Ordinal);
 
-        internal DeskSync(Uri baseUri, string email, string appPassword)
+        internal DeskSync(Uri baseUri, string email, string appPassword, Func<DateTime> utcNow = null)
         {
             if (baseUri == null || !baseUri.IsAbsoluteUri || baseUri.UserInfo.Length != 0 ||
                 baseUri.Query.Length != 0 || baseUri.Fragment.Length != 0 ||
@@ -61,6 +91,7 @@ namespace DeskCard
                 throw new ArgumentException("坚果云应用密码不能为空。", "appPassword");
 
             folder = new Uri(baseUri.AbsoluteUri.TrimEnd('/') + "/DeskCardSync-v1/");
+            this.utcNow = utcNow ?? (() => DateTime.UtcNow);
             authorization = "Basic " + Convert.ToBase64String(Utf8.GetBytes(email + ":" + appPassword));
             if (folder.Scheme == Uri.UriSchemeHttps)
             {
@@ -73,10 +104,19 @@ namespace DeskCard
             }
         }
 
-        internal DeskSyncResult Pull(string local, string baseline, string document, string device, bool sameAccount = true)
+        internal DeskSyncResult Pull(string local, string baseline, string document, string device, bool sameAccount = true,
+            Dictionary<string, long> verifiedFiles = null)
         {
             var state = PrepareLocal(local, baseline, document, device, sameAccount);
-            return MergeHeads(state, device, DownloadHeads());
+            var verified = new Dictionary<string, long>(StringComparer.Ordinal);
+            var heads = DownloadHeads(device, document, sameAccount && document != null ? verifiedFiles : null, verified);
+            var result = MergeHeads(state, device, heads);
+            // A pending PUT means the local document does not yet describe our remote file.
+            if (result.NeedsPublish)
+                foreach (string key in verified.Keys.Where(k => k.StartsWith(device + "/", StringComparison.Ordinal)).ToArray())
+                    verified.Remove(key);
+            result.VerifiedFiles = verified;
+            return result;
         }
 
         internal void Publish(string device, string document)
@@ -612,11 +652,14 @@ namespace DeskCard
             }
         }
 
-        private IDictionary<string, string> DownloadHeads()
+        private IDictionary<string, string> DownloadHeads(string device, string document,
+            Dictionary<string, long> previous, Dictionary<string, long> verified)
         {
             var files = ListFiles();
             if (files == null)
             {
+                cache.Clear();
+                previous = null;
                 using (var response = OpenResponse("MKCOL", new Uri(folder.AbsoluteUri.TrimEnd('/')), null, null))
                     if (response.StatusCode != HttpStatusCode.MethodNotAllowed)
                         RequireSuccess(response);
@@ -625,39 +668,88 @@ namespace DeskCard
                     throw new IOException("无法创建坚果云同步目录。");
             }
 
+            foreach (string removed in cache.Keys.Except(files.Keys, StringComparer.Ordinal).ToArray())
+                cache.Remove(removed);
             var documents = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var file in files)
             {
                 RemoteFile cached;
-                if (file.Value != null && cache.TryGetValue(file.Key, out cached) && cached.Etag == file.Value)
+                DateTime started = utcNow();
+                string key = file.Value.MetadataKey(file.Key);
+                if (cache.TryGetValue(file.Key, out cached) && cached.Matches(file.Value, started))
                 {
                     documents.Add(file.Key, cached.Document);
+                    if (key != null) verified[key] = cached.DownloadedUtc.Ticks;
                     continue;
                 }
+                // After a restart the checkpoint already includes all merged peer revisions.
+                // Reuse only its metadata, never store a second copy of the remote notes.
+                long fetched;
+                if (cached == null && previous != null && key != null && previous.TryGetValue(key, out fetched) &&
+                    fetched > 0 && started.Ticks >= fetched && started.Ticks - fetched < MetadataLifetime.Ticks)
+                {
+                    verified[key] = fetched;
+                    if (file.Key == device) documents.Add(device, document);
+                    continue;
+                }
+                cache.Remove(file.Key);
                 using (var response = OpenResponse("GET", DeviceUri(file.Key), null, null))
                 {
                     if (response.StatusCode == HttpStatusCode.NotFound)
-                    {
-                        cache.Remove(file.Key);
                         continue;
-                    }
                     RequireSuccess(response);
                     using (var reader = new StreamReader(response.GetResponseStream(), Utf8, false))
                     {
                         string received = reader.ReadToEnd();
                         documents.Add(file.Key, received);
-                        // A GET may race the listing. Cache the ETag from the actual response when available.
-                        string etag = response.Headers[HttpResponseHeader.ETag];
-                        cache[file.Key] = new RemoteFile { Etag = String.IsNullOrWhiteSpace(etag) ? file.Value : etag, Document = received };
+                        int length = Utf8.GetByteCount(received);
+                        if (response.ContentLength >= 0 && response.ContentLength != length)
+                            throw new IOException("坚果云同步文件下载不完整。");
+                        if (CanCache(file.Value, response, length))
+                        {
+                            // A corrupt document must not poison subsequent retries.
+                            ReadDocument(received);
+                            cache[file.Key] = new RemoteFile { Properties = file.Value, Document = received, DownloadedUtc = started };
+                            if (key != null) verified[key] = started.Ticks;
+                        }
                     }
                 }
             }
-            foreach (string removed in cache.Keys.Except(files.Keys, StringComparer.Ordinal).ToArray())
-                cache.Remove(removed);
             return documents;
         }
 
-        private Dictionary<string, string> ListFiles()
+        private static bool CanCache(FileProperties listed, HttpWebResponse response, int length)
+        {
+            // The GET may race the listing. Never associate its bytes with stale properties.
+            if (listed.Length.HasValue && listed.Length != length)
+                return false;
+            string modified = response.Headers[HttpResponseHeader.LastModified];
+            if (listed.Modified.HasValue && modified != null && ParseModified(modified) != listed.Modified)
+                return false;
+            string etag = response.Headers[HttpResponseHeader.ETag];
+            if (listed.Etag != null && etag != null && listed.Etag != StrongEtag(etag))
+                return false;
+            return listed.Etag != null || listed.HasMetadata;
+        }
+
+        private static string StrongEtag(string value)
+        {
+            if (String.IsNullOrWhiteSpace(value)) return null;
+            string tag = value.Trim();
+            if (Regex.IsMatch(tag, "^[A-Za-z0-9._+~:=-]+$")) return tag;
+            if (tag.Length < 3 || tag[0] != '"' || tag[tag.Length - 1] != '"') return null;
+            tag = tag.Substring(1, tag.Length - 2);
+            return tag.Any(c => c <= ' ' || c == '"' || c == 127 || c > 255) ? null : tag;
+        }
+
+        private static DateTime? ParseModified(string value)
+        {
+            DateTime modified;
+            return DateTime.TryParseExact(value.Trim(), "ddd, d MMM yyyy HH:mm:ss 'GMT'", CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out modified) ? modified : (DateTime?)null;
+        }
+
+        private Dictionary<string, FileProperties> ListFiles()
         {
             using (var response = OpenResponse("PROPFIND", folder, ListingRequest, "application/xml; charset=utf-8"))
             {
@@ -675,26 +767,31 @@ namespace DeskCard
                 if (xml.SelectSingleNode("/d:multistatus", namespaces) == null)
                     throw new IOException("坚果云返回的目录列表格式无效。");
 
-                var files = new Dictionary<string, string>(StringComparer.Ordinal);
+                var files = new Dictionary<string, FileProperties>(StringComparer.Ordinal);
                 foreach (XmlNode item in xml.SelectNodes("/d:multistatus/d:response", namespaces))
                 {
                     XmlNode href = item.SelectSingleNode("d:href", namespaces);
                     string id = href == null ? null : DeviceFromHref(href.InnerText.Trim());
                     if (id == null)
                         continue;
-                    string etag = null;
+                    if (files.ContainsKey(id)) throw new IOException("坚果云同步目录中有重复的文件记录。");
+                    var file = new FileProperties();
+                    var values = new Dictionary<string, string>(StringComparer.Ordinal);
                     foreach (XmlNode properties in item.SelectNodes("d:propstat", namespaces))
                     {
                         XmlNode status = properties.SelectSingleNode("d:status", namespaces);
-                        XmlNode tag = properties.SelectSingleNode("d:prop/d:getetag", namespaces);
-                        if (status != null && tag != null && IsSuccessfulStatusLine(status.InnerText) &&
-                            !String.IsNullOrWhiteSpace(tag.InnerText))
-                        {
-                            etag = tag.InnerText.Trim();
-                            break;
-                        }
+                        if (status == null || !IsSuccessfulStatusLine(status.InnerText)) continue;
+                        foreach (XmlNode p in properties.SelectNodes(
+                            "d:prop/d:getetag | d:prop/d:getlastmodified | d:prop/d:getcontentlength", namespaces))
+                            values[p.LocalName] = values.ContainsKey(p.LocalName) ? "" : p.InnerText.Trim();
                     }
-                    files[id] = etag;
+                    string value;
+                    long bytes;
+                    if (values.TryGetValue("getetag", out value)) file.Etag = StrongEtag(value);
+                    if (values.TryGetValue("getlastmodified", out value)) file.Modified = ParseModified(value);
+                    if (values.TryGetValue("getcontentlength", out value) &&
+                        Int64.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out bytes)) file.Length = bytes;
+                    files[id] = file;
                 }
                 return files;
             }
@@ -765,6 +862,8 @@ namespace DeskCard
             int status = (int)response.StatusCode;
             if (status == 401 || status == 403)
                 throw new IOException("坚果云拒绝访问，请检查账号和应用密码。");
+            if (status == 507)
+                throw new IOException("坚果云存储空间或流量额度不足，请查看账户信息。");
             if (status < 200 || status >= 300)
                 throw new IOException("坚果云请求失败（HTTP " + status.ToString(CultureInfo.InvariantCulture) + "）。");
         }

@@ -24,6 +24,10 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
@@ -38,6 +42,7 @@ import java.util.TreeSet;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
 
 import javax.net.ssl.SSLParameters;
@@ -56,8 +61,12 @@ final class DriveSync {
     private static final String STATUSES = "statuses";
     private static final Pattern UUID = Pattern.compile(
             "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
+    private static final long METADATA_TTL = TimeUnit.HOURS.toMillis(6);
+    private static final DateTimeFormatter HTTP_DATE = DateTimeFormatter
+            .ofPattern("EEE, d MMM uuuu HH:mm:ss 'GMT'", Locale.US).withResolverStyle(ResolverStyle.STRICT);
     private static final byte[] LIST = ("<?xml version=\"1.0\" encoding=\"utf-8\"?>"
-            + "<d:propfind xmlns:d=\"DAV:\"><d:prop><d:getetag/></d:prop></d:propfind>")
+            + "<d:propfind xmlns:d=\"DAV:\"><d:prop><d:getetag/><d:getlastmodified/><d:getcontentlength/>"
+            + "</d:prop></d:propfind>")
             .getBytes(StandardCharsets.UTF_8);
     private static final ScheduledThreadPoolExecutor DEADLINES = new ScheduledThreadPoolExecutor(1, task -> {
         Thread timer = new Thread(task, "DeskCard-WebDAV-timeout");
@@ -71,17 +80,20 @@ final class DriveSync {
 
     private final URI directory;
     private final String authorization;
+    private final LongSupplier now;
     private final Map<String, Cached> cache = new HashMap<>();
+    private boolean recreatedFolder;
 
     DriveSync(String email, String password) {
-        this(URI.create(HOME), email, password);
+        this(URI.create(HOME), email, password, System::currentTimeMillis);
     }
 
     DriveSync(URL base, String email, String password) {
-        this(URI.create(base.toExternalForm()), email, password);
+        this(URI.create(base.toExternalForm()), email, password, System::currentTimeMillis);
     }
 
-    private DriveSync(URI base, String email, String password) {
+    DriveSync(URI base, String email, String password, LongSupplier now) {
+        this.now = now;
         String host = base.getHost();
         boolean secure = "https".equals(base.getScheme());
         boolean loopback = "http".equals(base.getScheme())
@@ -107,6 +119,7 @@ final class DriveSync {
         final JsonObject document;
         final int conflicts;
         final boolean needsPublish;
+        final JsonObject verifiedFiles = new JsonObject();
 
         Result(JsonObject snapshot, JsonObject document, int conflicts, boolean needsPublish) {
             this.snapshot = snapshot;
@@ -122,20 +135,47 @@ final class DriveSync {
 
     Result pull(JsonObject local, JsonObject baseline, JsonObject document, String device, boolean sameAccount)
             throws IOException {
+        return pull(local, baseline, document, device, sameAccount, null);
+    }
+
+    Result pull(JsonObject local, JsonObject baseline, JsonObject document, String device, boolean sameAccount,
+                JsonObject previous) throws IOException {
         requireId(device);
         Records records = new Records();
         if (document != null) records.read(document);
         capture(records, local, baseline, device, sameAccount);
 
-        Map<String, String> files = list();
+        recreatedFolder = false;
+        Map<String, Metadata> files = list();
+        if (recreatedFolder || !sameAccount || document == null) previous = null;
+        Map<String, Long> verified = new TreeMap<>();
         cache.keySet().retainAll(files.keySet());
         JsonObject own = null;
-        for (Map.Entry<String, String> file : files.entrySet()) {
+        for (Map.Entry<String, Metadata> file : files.entrySet()) {
             String name = file.getKey();
+            String key = file.getValue().metadataKey(name);
+            // JobScheduler can start a fresh process. The saved document has already
+            // merged these peer revisions. No need to persist copies of their bodies.
+            if (key != null && previous != null && !cache.containsKey(name)) {
+                long fetched = verifiedAt(previous.get(key));
+                long current = now.getAsLong();
+                if (fetched > 0 && current >= fetched && current - fetched < METADATA_TTL) {
+                    verified.put(key, fetched);
+                    if (device.equals(name)) own = document;
+                    continue;
+                }
+            }
             JsonObject downloaded = download(name, file.getValue());
             if (downloaded == null) continue;
-            records.read(downloaded);
+            try {
+                records.read(downloaded);
+            } catch (IOException | RuntimeException error) {
+                cache.remove(name);
+                throw error;
+            }
             if (device.equals(name)) own = downloaded;
+            Cached cached = cache.get(name);
+            if (key != null && cached != null) verified.put(key, cached.downloadedAt);
         }
         TreeMap<String, List<Version>> heads = records.heads();
         JsonObject merged = encode(heads);
@@ -154,7 +194,23 @@ final class DriveSync {
             if (hasConflict(row.getKey(), mergedRecords.get(row.getKey()))) conflicts++;
         }
         boolean pending = own == null ? !heads.isEmpty() : !equivalent(merged, own);
-        return new Result(materialize(view), merged, conflicts, pending);
+        Result result = new Result(materialize(view), merged, conflicts, pending);
+        for (Map.Entry<String, Long> check : verified.entrySet()) {
+            // Until a pending PUT succeeds the merged document cannot stand in for our cloud file.
+            if (!pending || !check.getKey().startsWith(device + "/")) {
+                result.verifiedFiles.addProperty(check.getKey(), check.getValue());
+            }
+        }
+        return result;
+    }
+
+    private static long verifiedAt(JsonElement value) {
+        if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) return 0;
+        try {
+            return Long.parseLong(value.getAsString());
+        } catch (NumberFormatException invalid) {
+            return 0;
+        }
     }
 
     void publish(String device, JsonObject document) throws IOException {
@@ -581,10 +637,12 @@ final class DriveSync {
         return new IOException("同步文件格式无效。");
     }
 
-    private Map<String, String> list() throws IOException {
+    private Map<String, Metadata> list() throws IOException {
         try (Response response = listRequest()) {
             if (response.status != 404) return readList(response);
         }
+        cache.clear();
+        recreatedFolder = true;
         String path = directory.toString();
         URI create = URI.create(path.substring(0, path.length() - 1));
         try (Response response = request("MKCOL", create, null, null, null)) {
@@ -600,7 +658,7 @@ final class DriveSync {
         return request("PROPFIND", directory, "1", "application/xml; charset=utf-8", LIST);
     }
 
-    private Map<String, String> readList(Response response) throws IOException {
+    private Map<String, Metadata> readList(Response response) throws IOException {
         response.require(207);
         try {
             SAXParserFactory factory = SAXParserFactory.newInstance();
@@ -621,7 +679,9 @@ final class DriveSync {
     }
 
     private final class DavList extends DefaultHandler2 {
-        private final Map<String, String> files = new TreeMap<>();
+        private final Map<String, Metadata> files = new TreeMap<>();
+        private final Map<String, String> properties = new HashMap<>();
+        private final Map<String, String> candidate = new HashMap<>();
         private final StringBuilder characters = new StringBuilder();
         private int depth;
         private boolean inResponse;
@@ -630,8 +690,6 @@ final class DriveSync {
         private int entries;
         private int textDepth;
         private String href;
-        private String etag;
-        private String candidate;
         private int propStatus;
         private int responseStatus;
 
@@ -648,19 +706,20 @@ final class DriveSync {
             if (depth == 2 && "response".equals(name)) {
                 inResponse = true;
                 href = null;
-                etag = null;
+                properties.clear();
                 responseStatus = 0;
             }
             if (!inResponse) return;
             if (depth == 3 && "propstat".equals(name)) {
                 inProps = true;
-                candidate = null;
+                candidate.clear();
                 propStatus = 0;
             }
             if (depth == 4 && inProps && "prop".equals(name)) inProp = true;
             if ((depth == 3 && ("href".equals(name) || "status".equals(name)))
                     || (depth == 4 && inProps && "status".equals(name))
-                    || (depth == 5 && inProp && "getetag".equals(name))) {
+                    || (depth == 5 && inProp && ("getetag".equals(name)
+                            || "getlastmodified".equals(name) || "getcontentlength".equals(name)))) {
                 textDepth = depth;
                 characters.setLength(0);
             }
@@ -679,12 +738,14 @@ final class DriveSync {
                     if (depth == 3 && "href".equals(name)) href = value;
                     else if (depth == 3 && "status".equals(name)) responseStatus = statusCode(value);
                     else if (depth == 4 && "status".equals(name)) propStatus = statusCode(value);
-                    else if ("getetag".equals(name)) candidate = strongEtag(value);
+                    else if (depth == 5) candidate.merge(name, value, (a, b) -> "");
                     textDepth = 0;
                 }
                 if (depth == 4 && "prop".equals(name)) inProp = false;
                 if (depth == 3 && "propstat".equals(name)) {
-                    if (propStatus >= 200 && propStatus < 300 && candidate != null) etag = candidate;
+                    if (propStatus >= 200 && propStatus < 300) {
+                        candidate.forEach((key, value) -> properties.merge(key, value, (a, b) -> ""));
+                    }
                     inProps = false;
                 }
                 if (depth == 2 && "response".equals(name)) {
@@ -717,30 +778,106 @@ final class DriveSync {
             String device = name.substring(0, 36);
             if (!UUID.matcher(device).matches()) return;
             if (files.containsKey(device)) throw new SAXException("Duplicate DAV response.");
-            files.put(device, etag);
+            files.put(device, new Metadata(properties));
         }
     }
 
-    private JsonObject download(String device, String listedEtag) throws IOException {
+    private JsonObject download(String device, Metadata listed) throws IOException {
         Cached old = cache.get(device);
-        if (old != null && listedEtag != null && listedEtag.equals(old.etag)) return old.document;
+        long started = now.getAsLong();
+        if (old != null && listed.matches(old, started)) return old.document;
+        cache.remove(device);
         try (Response response = request("GET", directory.resolve(device + ".json"), null, null, null)) {
-            if (response.status == 404) {
-                cache.remove(device);
-                return null;
-            }
+            if (response.status == 404) return null;
             response.require(200);
-            JsonObject document = object(TaskData.readJson(response.body));
-            String actual = strongEtag(response.headers.get("etag"));
-            String tag = actual == null ? listedEtag : actual;
-            if (tag != null) cache.put(device, new Cached(tag, document));
-            else cache.remove(device);
+            CountedBody body = new CountedBody(response.body);
+            JsonObject document = object(TaskData.readJson(body));
+            if (listed.consistentWith(response.headers, body.bytes)) {
+                cache.put(device, new Cached(listed, document, started));
+            }
             return document;
         }
     }
 
+    private static final class Metadata {
+        final String etag;
+        final LocalDateTime modified;
+        final long length;
+
+        Metadata(Map<String, String> properties) {
+            etag = strongEtag(properties.get("getetag"));
+            modified = parseDate(properties.get("getlastmodified"));
+            length = byteLength(properties.get("getcontentlength"));
+        }
+
+        String metadataKey(String device) {
+            if (etag != null || modified == null || length < 0) return null;
+            return device + "/" + modified + "/" + length;
+        }
+
+        boolean matches(Cached old, long now) {
+            Metadata previous = old.metadata;
+            if (etag != null || previous.etag != null) return etag != null && etag.equals(previous.etag);
+            // Nutstore may omit ETags. Same-size edits in the same second need a bounded recheck.
+            long age = now - old.downloadedAt;
+            return age >= 0 && age < METADATA_TTL && modified != null && modified.equals(previous.modified)
+                    && length >= 0 && length == previous.length;
+        }
+
+        boolean consistentWith(Map<String, String> headers, long bytes) {
+            if (etag == null && (modified == null || length < 0)) return false;
+            // A replace between PROPFIND and GET must not bind the body to stale metadata.
+            if (length >= 0 && length != bytes) return false;
+            if (modified != null && headers.containsKey("last-modified")
+                    && !modified.equals(parseDate(headers.get("last-modified")))) return false;
+            return etag == null || !headers.containsKey("etag") || etag.equals(strongEtag(headers.get("etag")));
+        }
+
+        private static long byteLength(String value) {
+            if (value == null || !value.matches("[0-9]+")) return -1;
+            try {
+                return Long.parseLong(value);
+            } catch (NumberFormatException invalid) {
+                return -1;
+            }
+        }
+
+        private static LocalDateTime parseDate(String value) {
+            if (value == null || (value.length() != 28 && value.length() != 29)) return null;
+            try {
+                return LocalDateTime.parse(value, HTTP_DATE);
+            } catch (DateTimeParseException invalid) {
+                return null;
+            }
+        }
+    }
+
+    // Count the decoded HTTP body, including when it uses chunked transfer without Content-Length.
+    private static final class CountedBody extends FilterInputStream {
+        long bytes;
+
+        CountedBody(InputStream body) {
+            super(body);
+        }
+
+        @Override public int read() throws IOException {
+            int value = in.read();
+            if (value >= 0) bytes++;
+            return value;
+        }
+
+        @Override public int read(byte[] data, int offset, int count) throws IOException {
+            int n = in.read(data, offset, count);
+            if (n > 0) bytes += n;
+            return n;
+        }
+    }
+
     private static String strongEtag(String value) {
-        if (value == null || value.length() < 2 || value.charAt(0) != '"'
+        if (value == null) return null;
+        // Some DAV listings omit the quotes around an opaque token. Never accept W/ validators.
+        if (value.matches("[A-Za-z0-9._+~:=-]+")) return "\"" + value + "\"";
+        if (value.length() < 3 || value.charAt(0) != '"'
                 || value.charAt(value.length() - 1) != '"') return null;
         for (int i = 1; i < value.length() - 1; i++) {
             char character = value.charAt(i);
@@ -750,12 +887,14 @@ final class DriveSync {
     }
 
     private static final class Cached {
-        final String etag;
+        final Metadata metadata;
         final JsonObject document;
+        final long downloadedAt;
 
-        Cached(String etag, JsonObject document) {
-            this.etag = etag;
+        Cached(Metadata metadata, JsonObject document, long downloadedAt) {
+            this.metadata = metadata;
             this.document = document;
+            this.downloadedAt = downloadedAt;
         }
     }
 

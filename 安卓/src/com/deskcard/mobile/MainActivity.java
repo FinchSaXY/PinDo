@@ -700,7 +700,7 @@ public final class MainActivity extends Activity {
         fields.addView(syncStatus);
 
         syncNow = button("立即同步", false);
-        syncNow.setOnClickListener(view -> session.requestSync());
+        syncNow.setOnClickListener(view -> session.verifyNow());
         fields.addView(syncNow);
         exportConflicts = button("导出冲突版本", false);
         exportConflicts.setOnClickListener(view -> {
@@ -910,6 +910,7 @@ public final class MainActivity extends Activity {
         private boolean accountSaving;
         private boolean syncRunning;
         private boolean syncRequested;
+        private boolean verifyAllOnNextSync;
         private boolean backgroundScheduled = true;
         private boolean invalidSyncState;
         private long lastSync;
@@ -1145,6 +1146,12 @@ public final class MainActivity extends Activity {
             }
         }
 
+        void verifyNow() {
+            if (!syncEnabled() || syncRunning || accountSaving) return;
+            verifyAllOnNextSync = true;
+            requestSync();
+        }
+
         void requestSync() {
             if (!accountLoaded || accountSaving) return;
             if (!syncEnabled()) {
@@ -1171,6 +1178,9 @@ public final class MainActivity extends Activity {
             SyncAccount selected = account;
             JsonObject baseline = stateFor(selected, "baseline");
             JsonObject document = documentFor(selected);
+            boolean verifyAll = verifyAllOnNextSync;
+            verifyAllOnNextSync = false;
+            JsonObject verifiedFiles = verifyAll ? null : stateFor(selected, "verifiedFiles");
             boolean sameAccount = accountsFor(selected) != null
                 && selected.accountId.equals(string(syncState, "activeAccount"));
             syncRunning = true;
@@ -1179,12 +1189,13 @@ public final class MainActivity extends Activity {
             changed();
             NETWORK.execute(() -> {
                 try {
-                    if (networkAccount != selected) {
+                    if (networkAccount != selected || verifyAll) {
                         networkDrive = new DriveSync(selected.email, selected.password);
                         networkAccount = selected;
                     }
                     DriveSync drive = networkDrive;
-                    DriveSync.Result result = drive.pull(start.snapshot(), baseline, document, selected.device, sameAccount);
+                    DriveSync.Result result = drive.pull(start.snapshot(), baseline, document, selected.device,
+                            sameAccount, verifiedFiles);
                     TaskData merged = TaskData.fromSnapshot(result.snapshot);
                     MAIN.post(() -> applySync(selected, drive, start, result, merged));
                 } catch (IOException | RuntimeException failure) {
@@ -1210,6 +1221,7 @@ public final class MainActivity extends Activity {
             JsonObject entry = new JsonObject();
             entry.add("baseline", merged.snapshot());
             entry.add("document", result.document);
+            entry.add("verifiedFiles", result.verifiedFiles);
             JsonObject accounts = new JsonObject();
             JsonObject previousAccounts = accountsFor(selected);
             if (previousAccounts != null) {

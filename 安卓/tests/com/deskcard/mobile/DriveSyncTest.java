@@ -13,6 +13,7 @@ import com.sun.net.httpserver.HttpsServer;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -20,6 +21,7 @@ import java.nio.file.Path;
 import java.security.KeyStore;
 import java.util.Map;
 import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
@@ -32,15 +34,167 @@ public final class DriveSyncTest {
     private static final String Q = "40000000-0000-0000-0000-000000000004";
     private static final String R = "50000000-0000-0000-0000-000000000005";
     private static final String FOLDER = "/dav/DeskCardSync-v1/";
+    private static final String MODIFIED = "Wed, 21 Oct 2015 07:28:00 GMT";
+    private static final String LATER = "Wed, 21 Oct 2015 07:28:01 GMT";
 
     public static void main(String[] args) throws Exception {
         bothDirections();
+        cacheByMetadata();
+        cacheExpiryAndInvalidation();
+        rejectUnreliableMetadata();
         orderConflictsRequireSharedReordering();
         offlineEditsAndDeletion();
         reconstructTreeAndRejectCorruption();
         rejectUnsafeResponses();
         if (args.length == 1) verifyHostname(Path.of(args[0]));
         System.out.println("DriveSyncTest passed");
+    }
+
+    private static void cacheByMetadata() throws Exception {
+        try (FakeDav dav = new FakeDav()) {
+            DriveSync client = dav.client();
+            String document = client.pull(snapshot(task(P, "甲")), null, null, A).document.toString();
+            String other = client.pull(snapshot(task(Q, "另一台")), null, null, B).document.toString();
+            dav.files.put(A, document);
+            dav.files.put(B, other);
+            dav.omitGetTag = true;
+            dav.listFiles(entry(A, MODIFIED, document), entry(B, MODIFIED, other));
+            for (int n = 0; n < 20; n++) client.pull(snapshot(), null, null, B);
+            require(dav.askedForMetadata && dav.reads == 2);
+
+            // A timestamp change and a byte count change each suffice. B stays cached.
+            String edited = document.replace("甲", "乙");
+            dav.files.put(A, edited);
+            dav.listFiles(entry(A, LATER, edited), entry(B, MODIFIED, other));
+            require(client.pull(snapshot(), null, null, B).snapshot.toString().contains("乙"));
+            require(dav.reads == 3);
+            String longer = document.replace("甲", "更长");
+            dav.files.put(A, longer);
+            dav.listFiles(entry(A, LATER, longer), entry(B, MODIFIED, other));
+            require(client.pull(snapshot(), null, null, B).snapshot.toString().contains("更长"));
+            require(dav.reads == 4);
+        }
+    }
+
+    private static void cacheExpiryAndInvalidation() throws Exception {
+        try (FakeDav dav = new FakeDav()) {
+            long[] now = { 1_000L };
+            DriveSync client = new DriveSync(URI.create("http://127.0.0.1:" + dav.server.getAddress().getPort()
+                    + "/dav/"), "fixture@example.invalid", "fixture-password", () -> now[0]);
+            JsonObject document = client.pull(snapshot(task(P, "甲")), null, null, A).document;
+            client.publish(A, document);
+            dav.listFiles(entry(A, MODIFIED, document.toString()));
+            client.pull(snapshot(), null, null, A);
+            String edited = document.toString().replace("甲", "乙");
+            dav.files.put(A, edited);
+            now[0] += TimeUnit.HOURS.toMillis(6) - 1;
+            client.pull(snapshot(), null, null, A);
+            require(dav.reads == 1);
+            now[0]++;
+            require(client.pull(snapshot(), null, null, A).snapshot.equals(snapshot(task(P, "乙"))));
+            require(dav.reads == 2);
+            client.publish(A, document);
+            require(client.pull(snapshot(), null, null, A).snapshot.equals(snapshot(task(P, "甲"))));
+            require(dav.reads == 3);
+            dav.listFiles();
+            client.pull(snapshot(), null, null, A);
+            dav.listFiles(entry(A, MODIFIED, edited));
+            client.pull(snapshot(), null, null, A);
+            require(dav.reads == 4);
+            now[0]--;
+            dav.files.remove(A);
+            require(!client.pull(snapshot(), null, null, A).needsPublish && dav.reads == 5);
+            dav.files.put(A, edited);
+            require(client.pull(snapshot(), null, null, A).snapshot.equals(snapshot(task(P, "乙"))));
+            require(dav.reads == 6);
+            DriveSync.Result saved = client.pull(snapshot(), null, null, A);
+            URI base = URI.create("http://127.0.0.1:" + dav.server.getAddress().getPort() + "/dav/");
+            java.util.function.Supplier<DriveSync> restart = () ->
+                    new DriveSync(base, "fixture@example.invalid", "fixture-password", () -> now[0]);
+            DriveSync.Result restored = restart.get().pull(saved.snapshot, saved.snapshot, saved.document,
+                    A, true, saved.verifiedFiles);
+            require(!restored.needsPublish && restored.snapshot.equals(saved.snapshot) && dav.reads == 6);
+            restart.get().pull(saved.snapshot, saved.snapshot, saved.document, A, false, saved.verifiedFiles);
+            require(dav.reads == 7);
+            now[0] += TimeUnit.HOURS.toMillis(6);
+            restart.get().pull(saved.snapshot, saved.snapshot, saved.document, A, true, saved.verifiedFiles);
+            require(dav.reads == 8);
+        }
+    }
+
+    private static void rejectUnreliableMetadata() throws Exception {
+        try (FakeDav dav = new FakeDav()) {
+            DriveSync client = dav.client();
+            String document = client.pull(snapshot(task(P, "甲")), null, null, A).document.toString();
+            dav.files.put(A, document);
+            dav.omitGetTag = true;
+            String good = entry(A, MODIFIED, document);
+            String size = Long.toString(document.getBytes(StandardCharsets.UTF_8).length);
+            String lengthProp = "<d:getcontentlength>" + size + "</d:getcontentlength>";
+            dav.chunkedGet = true;
+            for (String bad : new String[] {
+                    good.replace(MODIFIED, ""),
+                    good.replace(MODIFIED, "Tue, 31 Feb 2015 12:34:56 GMT"),
+                    good.replace(lengthProp, ""),
+                    good.replace(lengthProp, "<d:getcontentlength>-1</d:getcontentlength>"),
+                    good.replace(lengthProp, "<d:getcontentlength>999999999999999999999</d:getcontentlength>"),
+                    good.replace(lengthProp, "<d:getcontentlength>12</d:getcontentlength>"),
+                    good.replace(lengthProp, lengthProp + lengthProp),
+                    good.replace("200 OK", "404 Not Found"),
+                    good.replace(lengthProp, "<d:getetag>W/\"weak\"</d:getetag>"),
+            }) {
+                dav.listFiles(bad);
+                requireDownloads(client, dav, 2);
+            }
+            dav.listFiles(good);
+            dav.getModified = LATER;
+            requireDownloads(client, dav, 2);
+            dav.getModified = MODIFIED;
+            requireDownloads(client, dav, 1);
+            dav.getModified = null;
+            String weak = good.replace(lengthProp, lengthProp + "<d:getetag>W/\"weak\"</d:getetag>");
+            dav.listFiles(weak.replace(MODIFIED, "Wed, 7 Oct 2015 07:28:00 GMT"));
+            requireDownloads(client, dav, 1);
+            dav.listFiles(weak.replace(MODIFIED, "Wed, 07 Oct 2015 07:28:00 GMT"));
+            requireDownloads(client, dav, 0);
+            dav.listFiles(weak.replace(MODIFIED, LATER));
+            requireDownloads(client, dav, 1);
+            // A strong validator takes precedence, quoted and bare spellings match.
+            String tagged = good.replace(lengthProp, lengthProp + "<d:getetag>abc-123</d:getetag>");
+            dav.listFiles(tagged);
+            dav.omitGetTag = false;
+            requireDownloads(client, dav, 2);
+            dav.omitGetTag = true;
+            requireDownloads(client, dav, 1);
+            dav.listFiles(tagged.replace("abc-123", "\"abc-123\""));
+            requireDownloads(client, dav, 0);
+            dav.listFiles(tagged.replace("abc-123", "abc-124"));
+            requireDownloads(client, dav, 1);
+            dav.listFiles(good);
+            dav.files.put(A, document.replace("\"version\":1", "\"version\":2"));
+            try {
+                client.pull(snapshot(), null, null, A);
+                throw new AssertionError("损坏的下载应中止本次同步");
+            } catch (IOException expected) {
+                dav.files.put(A, document);
+            }
+            requireDownloads(client, dav, 1);
+        }
+    }
+
+    private static void requireDownloads(DriveSync client, FakeDav dav, int expected) throws Exception {
+        int before = dav.reads;
+        client.pull(snapshot(), null, null, A);
+        client.pull(snapshot(), null, null, A);
+        require(dav.reads == before + expected);
+    }
+
+    private static String entry(String device, String modified, String data) {
+        return "<d:response><d:href>" + FOLDER + device + ".json</d:href>"
+                + "<d:propstat><d:prop><d:getetag/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat>"
+                + "<d:propstat><d:prop><d:getlastmodified>" + modified + "</d:getlastmodified>"
+                + "<d:getcontentlength>" + data.getBytes(StandardCharsets.UTF_8).length + "</d:getcontentlength>"
+                + "</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>";
     }
 
     private static void bothDirections() throws Exception {
@@ -246,6 +400,9 @@ public final class DriveSyncTest {
         volatile boolean exists;
         volatile boolean redirect;
         volatile boolean omitGetTag;
+        volatile boolean chunkedGet;
+        volatile boolean askedForMetadata;
+        volatile String getModified;
         volatile String listOverride;
         volatile int external;
         volatile int writes;
@@ -274,6 +431,10 @@ public final class DriveSyncTest {
             return client("http", "127.0.0.1");
         }
 
+        void listFiles(String... responses) {
+            listOverride = "<d:multistatus xmlns:d=\"DAV:\">" + String.join("", responses) + "</d:multistatus>";
+        }
+
         DriveSync client(String scheme, String host) throws IOException {
             return new DriveSync(new URL(scheme, host, server.getAddress().getPort(), "/dav/"),
                     "fixture@example.invalid", "fixture-password");
@@ -296,6 +457,9 @@ public final class DriveSyncTest {
                 byte[] request = exchange.getRequestBody().readAllBytes();
                 if ("PROPFIND".equals(method)) {
                     listings++;
+                    String query = new String(request, StandardCharsets.UTF_8);
+                    askedForMetadata = query.contains("getetag") && query.contains("getlastmodified")
+                            && query.contains("getcontentlength");
                     require("1".equals(exchange.getRequestHeaders().getFirst("Depth")));
                     if (redirect) {
                         exchange.getResponseHeaders().set("Location", "/external");
@@ -326,7 +490,8 @@ public final class DriveSyncTest {
                         if (file == null) exchange.sendResponseHeaders(404, -1);
                         else {
                             if (!omitGetTag) exchange.getResponseHeaders().set("ETag", etag(file));
-                            respond(exchange, 200, file, false);
+                            if (getModified != null) exchange.getResponseHeaders().set("Last-Modified", getModified);
+                            respond(exchange, 200, file, chunkedGet);
                         }
                     } else if ("PUT".equals(method)) {
                         writes++;

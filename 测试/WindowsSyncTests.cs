@@ -74,7 +74,10 @@ internal static class WindowsSyncTests
             new CategoryColorProfile());
         state.Baseline = store.CaptureSyncSnapshot(custom.Items, custom.Colors, custom.Statuses);
         state.Document = first.Document;
+        state.VerifiedFiles = new Dictionary<string, long> { { "peer/123/456", 1234567890L } };
         store.SaveSyncCheckpoint(account, state);
+        Require(store.ReadSyncCheckpoint(account).VerifiedFiles["peer/123/456"] == 1234567890L, "Lost metadata on restart");
+        Require(!state.Document.Contains("VerifiedFiles"), "Local DAV metadata leaked into cloud document");
         File.WriteAllText(Path.ChangeExtension(path, ".statuses.json"), "not-json");
         Require(store.LoadCategoryColors().Options().Any(x => x.Name == "项目"), "Missing colors erased custom profile");
         Require(store.LoadStatuses().Options().Any(x => x.Name == "准备"), "Damaged statuses erased custom profile");

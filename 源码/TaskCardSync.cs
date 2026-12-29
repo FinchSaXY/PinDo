@@ -16,6 +16,7 @@ namespace DeskCard
         private DeskSync syncClient;
         private CloudSettingsDialog syncDialog;
         private bool syncStarted, syncClosed, syncBusy, syncQueued, syncDirty;
+        private bool verifyAllOnNextSync;
         private string syncError;
 
         private bool SyncEnabled { get { return syncAccount != null && syncAccount.Enabled; } }
@@ -125,12 +126,14 @@ namespace DeskCard
                 }
                 if (!store.HasStoredTasks) store.Save(items);
                 var state = syncState ?? store.ReadSyncCheckpoint(account.AccountKey);
-                if (syncClient == null)
+                bool verifyAll = verifyAllOnNextSync;
+                verifyAllOnNextSync = false;
+                if (syncClient == null || verifyAll)
                     syncClient = new DeskSync(new Uri("https://dav.jianguoyun.com/dav/"), account.Email, account.Password());
                 var client = syncClient;
                 string local = LocalSnapshot();
                 var result = await Task.Run(() => client.Pull(local, state.Baseline, state.Document, state.Device,
-                    !account.SwitchingAccount));
+                    !account.SwitchingAccount, verifyAll ? null : state.VerifiedFiles));
                 if (syncClosed || account != syncAccount) return;
                 if (SyncBlocked() || local != LocalSnapshot())
                 {
@@ -139,8 +142,11 @@ namespace DeskCard
                 }
 
                 bool changed = state.Document != result.Document || state.Baseline != local;
+                bool metadataChanged = state.VerifiedFiles == null || state.VerifiedFiles.Count != result.VerifiedFiles.Count ||
+                    state.VerifiedFiles.Except(result.VerifiedFiles).Any();
                 syncState = state;
                 if (changed) ApplySyncResult(local, result);
+                syncState.VerifiedFiles = result.VerifiedFiles;
                 if (account.SwitchingAccount)
                 {
                     account.SwitchingAccount = false;
@@ -152,7 +158,7 @@ namespace DeskCard
                 syncDirty = syncQueued || LocalSnapshot() != syncState.Baseline;
                 string previous = syncState.LastSuccess;
                 syncState.LastSuccess = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
-                if (changed || result.NeedsPublish || previous == null)
+                if (changed || metadataChanged || result.NeedsPublish || previous == null)
                     store.SaveSyncCheckpoint(account.AccountKey, syncState);
             }
             catch (Exception error)
@@ -186,6 +192,7 @@ namespace DeskCard
                 Device = syncState.Device,
                 Baseline = store.CaptureSyncSnapshot(merged.Items, merged.Colors, merged.Statuses),
                 Document = result.Document,
+                VerifiedFiles = result.VerifiedFiles,
                 Conflicts = result.Conflicts,
                 LastSuccess = syncState.LastSuccess
             };
@@ -266,7 +273,13 @@ namespace DeskCard
                 RefreshSyncStatus();
                 dialog.Close();
             };
-            dialog.SyncNow = delegate { if (SyncEnabled && !syncBusy) { RequestSync(0); RefreshSyncStatus(); } };
+            dialog.SyncNow = delegate
+            {
+                if (!SyncEnabled || syncBusy) return;
+                verifyAllOnNextSync = true;
+                RequestSync(0);
+                RefreshSyncStatus();
+            };
             dialog.Review = ReviewSyncConflicts;
             RefreshSyncStatus();
             try { dialog.ShowDialog(); }

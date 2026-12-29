@@ -55,6 +55,7 @@ namespace DeskCard
         [DataMember] public string Document;
         [DataMember] public int Conflicts;
         [DataMember] public string LastSuccess;
+        [DataMember(EmitDefaultValue = false)] public Dictionary<string, long> VerifiedFiles;
     }
 
     [DataContract]

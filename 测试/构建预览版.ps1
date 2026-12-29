@@ -1,4 +1,4 @@
-param([switch] $Package, [switch] $Update)
+param([switch] $Package, [switch] $Update, [switch] $Headless)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $name = '划词预览版'
@@ -28,6 +28,12 @@ $suites = [ordered]@{
     ReminderEditorTests = 'DeskCard.TaskEditor'
     QtMenuRegression = 'DeskCard.QtMenuRegression'
     SelectionIntegration = 'DeskCard.TaskCardWindow'
+}
+if ($Headless) {
+    # These tests create desktop windows. Leave the interactive session untouched.
+    foreach ($ui in 'ReminderEditorTests','QtMenuRegression','SelectionIntegration') {
+        $suites.Remove($ui)
+    }
 }
 foreach ($suite in $suites.Keys) {
     $test = Join-Path $checks "$suite.exe"

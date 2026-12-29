@@ -149,7 +149,14 @@ internal static class Test
         private readonly string requiredAuth = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("sync@example.invalid:fake-app-password"));
         internal readonly Uri Base;
         private string own;
-        private readonly string remote;
+        internal volatile string Remote;
+        internal volatile string ListedTag = "\"old\"";
+        internal volatile string ListedModified;
+        internal volatile string ListedLength;
+        internal volatile string GetTag = "\"old\"";
+        internal volatile string GetModified;
+        internal volatile bool Hidden;
+        internal volatile bool MissingOnGet;
         private volatile bool exists;
         internal volatile int Gets;
         internal volatile int Puts;
@@ -159,7 +166,7 @@ internal static class Test
 
         internal Dav(string document)
         {
-            remote = document;
+            Remote = document;
             var portListener = new TcpListener(IPAddress.Loopback, 0);
             portListener.Start();
             int port = ((IPEndPoint)portListener.LocalEndpoint).Port;
@@ -182,10 +189,23 @@ internal static class Test
             response.Close();
         }
 
-        private static string Href(string path, string tag)
+        internal void SetMetadata(string document, string modified)
         {
-            return "<d:response><d:href>" + path + "</d:href><d:propstat><d:prop><d:getetag>" + tag +
-                "</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>";
+            Remote = document;
+            ListedTag = GetTag = null;
+            ListedModified = GetModified = modified;
+            ListedLength = Encoding.UTF8.GetByteCount(document).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        private static string Href(string path, string tag, string modified = null, string length = null)
+        {
+            return "<d:response><d:href>" + path + "</d:href><d:propstat><d:prop>" +
+                (tag == null ? "" : "<d:getetag>" + tag + "</d:getetag>") +
+                (modified == null ? "" : "<d:getlastmodified>" + modified + "</d:getlastmodified>") +
+                (length == null ? "" : "<d:getcontentlength>" + length + "</d:getcontentlength>") +
+                "</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>" +
+                "<d:propstat><d:prop><d:getetag>ignored</d:getetag></d:prop>" +
+                "<d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response>";
         }
 
         private void Serve()
@@ -210,11 +230,18 @@ internal static class Test
                 {
                     case "PROPFIND":
                         Check(path == Folder && request.Headers["Depth"] == "1", "Depth and listing path");
+                        using (var reader = new StreamReader(request.InputStream))
+                        {
+                            string query = reader.ReadToEnd();
+                            Check(query.Contains("getetag") && query.Contains("getlastmodified") &&
+                                query.Contains("getcontentlength"), "Request all available validators");
+                        }
                         if (!exists)
                             Reply(response, 404);
                         else
                             Reply(response, 207, "<d:multistatus xmlns:d=\"DAV:\">" + Href(Folder, "\"folder\"") +
-                                Href(Folder + DeviceB + ".json", Redirect ? "\"new\"" : "\"old\"") +
+                                (Hidden ? "" : Href(Folder + DeviceB + ".json", Redirect ? "\"new\"" : ListedTag,
+                                    ListedModified, ListedLength)) +
                                 Href(Folder + "nested/" + Task + ".json", "\"nested\"") +
                                 Href("https://example.invalid" + Folder + Orphan + ".json", "\"foreign\"") +
                                 (own == null ? "" : Href(Folder + DeviceA + ".json", "\"mine\"")) + "</d:multistatus>");
@@ -232,10 +259,11 @@ internal static class Test
                             response.RedirectLocation = "/followed";
                             Reply(response, 302);
                         }
-                        else if (path == Folder + DeviceB + ".json")
+                        else if (path == Folder + DeviceB + ".json" && !MissingOnGet)
                         {
-                            response.Headers["ETag"] = "\"old\"";
-                            Reply(response, 200, remote);
+                            if (GetTag != null) response.Headers["ETag"] = GetTag;
+                            if (GetModified != null) response.Headers["Last-Modified"] = GetModified;
+                            Reply(response, 200, Remote);
                         }
                         else if (path == Folder + DeviceA + ".json" && own != null)
                         {
@@ -271,20 +299,135 @@ internal static class Test
         var remote = Merge(Snapshot(Item(Task, "remote")), device: DeviceB);
         using (var dav = new Dav(remote.Document))
         {
-            var sync = new DeskSync(dav.Base, "sync@example.invalid", "fake-app-password");
+            DateTime now = DateTime.UtcNow;
+            var sync = new DeskSync(dav.Base, "sync@example.invalid", "fake-app-password", () => now);
+            dav.ListedTag = "old";
             var pulled = sync.Pull(Snapshot(), null, null, DeviceA);
             Check(pulled.NeedsPublish && dav.Mkcols == 1 && dav.Gets == 1 && dav.Puts == 0,
                 "Pull creates WebDAV folder, validates hrefs, and does not PUT");
             sync.Publish(DeviceA, pulled.Document);
             var repeated = sync.Pull(pulled.Snapshot, pulled.Snapshot, pulled.Document, DeviceA);
             Check(!repeated.NeedsPublish && dav.Puts == 1 && dav.Gets == 2, "Repeated pull reuses peer ETag");
+            now = now.AddDays(1);
             sync.Pull(repeated.Snapshot, repeated.Snapshot, repeated.Document, DeviceA);
-            Check(dav.Gets == 2, "All known ETags suppress downloads");
+            Check(dav.Gets == 2, "Strong ETags tolerate quoting differences and do not expire");
             dav.Redirect = true;
             bool failed = false;
             try { sync.Pull(repeated.Snapshot, repeated.Snapshot, repeated.Document, DeviceA); }
             catch (IOException) { failed = true; }
             Check(failed && dav.CheckRedirect == 0 && dav.Gets == 3 && dav.Puts == 1, "ETag changes bypass cache and redirects are refused");
+            dav.Redirect = false;
+            sync.Pull(repeated.Snapshot, repeated.Snapshot, repeated.Document, DeviceA);
+            Check(dav.Gets == 4, "An unsuccessful GET is retried");
+            sync.Publish(DeviceA, pulled.Document);
+            sync.Pull(repeated.Snapshot, repeated.Snapshot, repeated.Document, DeviceA);
+            Check(dav.Gets == 5 && dav.Puts == 2, "Successful PUT invalidates the local device entry");
+        }
+    }
+
+    private const string Earlier = "Wed, 21 Oct 2015 07:28:00 GMT";
+    private const string Later = "Wed, 21 Oct 2015 07:28:01 GMT";
+
+    private static void MetadataCacheTest()
+    {
+        string first = Merge(Snapshot(Item(Task, "甲")), device: DeviceB).Document;
+        string second = Merge(Snapshot(Item(Task, "乙")), device: DeviceB).Document;
+        string longer = Merge(Snapshot(Item(Task, "丙丙")), device: DeviceB).Document;
+        using (var dav = new Dav(first))
+        {
+            DateTime now = DateTime.UtcNow;
+            var sync = new DeskSync(dav.Base, "sync@example.invalid", "fake-app-password", () => now);
+            Func<string> read = () => sync.Pull(Snapshot(), null, null, DeviceA).Snapshot;
+            dav.SetMetadata(first, Earlier);
+            dav.GetTag = "\"only-on-get\"";
+            for (int i = 0; i < 6; i++) Check(read().Contains("甲"), "Return the cached document");
+            Check(dav.Gets == 1, "Repeated DAV polls without a listed ETag only download once");
+            dav.SetMetadata(second, Earlier);
+            now = now.AddMinutes(359);
+            Check(read().Contains("甲") && dav.Gets == 1, "Same-size edit in one second can look unchanged");
+            now = now.AddMinutes(1);
+            Check(read().Contains("乙") && dav.Gets == 2, "Six hours since GET forces a refresh despite intervening hits");
+            dav.SetMetadata(first, Later);
+            Check(read().Contains("甲") && dav.Gets == 3, "Timestamp change invalidates a same-size file");
+            dav.SetMetadata(longer, Later);
+            Check(read().Contains("丙丙") && dav.Gets == 4, "Size change invalidates a file within the same second");
+            dav.Hidden = true;
+            Check(!read().Contains("丙丙"), "Omit a deleted file");
+            dav.Hidden = false;
+            Check(read().Contains("丙丙") && dav.Gets == 5, "Reappearing file is downloaded again");
+            dav.SetMetadata(second, Later);
+            dav.MissingOnGet = true;
+            Check(!read().Contains("乙") && dav.Gets == 6, "File may disappear between listing and GET");
+            dav.MissingOnGet = false;
+            Check(read().Contains("乙") && dav.Gets == 7, "Retry after GET 404");
+            now = now.AddMinutes(-1);
+            Check(read().Contains("乙") && dav.Gets == 8, "Clock rollback invalidates metadata");
+            var saved = sync.Pull(Snapshot(), null, null, DeviceA);
+            Func<DeskSync> restart = () => new DeskSync(dav.Base, "sync@example.invalid", "fake-app-password", () => now);
+            var restored = restart().Pull(saved.Snapshot, saved.Snapshot, saved.Document, DeviceA, true, saved.VerifiedFiles);
+            Check(restored.Snapshot == saved.Snapshot && dav.Gets == 8, "Restart reuses already merged peer data");
+            restart().Pull(saved.Snapshot, saved.Snapshot, saved.Document, DeviceA, false, saved.VerifiedFiles);
+            Check(dav.Gets == 9, "Account switch does not trust old metadata");
+            now = now.AddHours(6);
+            restart().Pull(saved.Snapshot, saved.Snapshot, saved.Document, DeviceA, true, saved.VerifiedFiles);
+            Check(dav.Gets == 10, "Restart does not extend metadata lifetime");
+        }
+    }
+
+    private static void UnreliableMetadataTest()
+    {
+        string document = Merge(Snapshot(Item(Task, "测试")), device: DeviceB).Document;
+        using (var dav = new Dav(document))
+        {
+            var sync = new DeskSync(dav.Base, "sync@example.invalid", "fake-app-password");
+            Action<string> expectMiss = reason =>
+            {
+                int start = dav.Gets;
+                sync.Pull(Snapshot(), null, null, DeviceA);
+                sync.Pull(Snapshot(), null, null, DeviceA);
+                Check(dav.Gets == start + 2, reason);
+            };
+            dav.GetTag = "\"raced\"";
+            expectMiss("A GET racing the listed ETag cannot be reused under the old tag");
+            dav.ListedTag = dav.GetTag = "W/\"weak\"";
+            expectMiss("A weak ETag alone cannot identify a document");
+            dav.SetMetadata(document, Earlier);
+            dav.ListedLength = null;
+            expectMiss("Missing length");
+            dav.ListedLength = "-1";
+            expectMiss("Negative length");
+            dav.ListedLength = "1";
+            expectMiss("GET length disagrees with PROPFIND");
+            dav.SetMetadata(document, Earlier);
+            dav.ListedModified = "invalid";
+            expectMiss("Malformed modification time");
+            dav.ListedModified = null;
+            expectMiss("Missing modification time");
+            dav.ListedModified = Later;
+            expectMiss("GET Last-Modified disagrees with PROPFIND");
+            dav.SetMetadata(document, Earlier);
+            dav.GetModified = null;
+            dav.ListedTag = dav.GetTag = "W/\"weak\"";
+            int before = dav.Gets;
+            sync.Pull(Snapshot(), null, null, DeviceA);
+            sync.Pull(Snapshot(), null, null, DeviceA);
+            Check(dav.Gets == before + 1, "A weak ETag does not prevent valid metadata reuse");
+            dav.SetMetadata(new string(' ', Encoding.UTF8.GetByteCount(document) - 2) + "{}", Later);
+            bool rejected = false;
+            try { sync.Pull(Snapshot(), null, null, DeviceA); }
+            catch (InvalidDataException) { rejected = true; }
+            dav.Remote = document;
+            Check(rejected && sync.Pull(Snapshot(), null, null, DeviceA).Snapshot.Contains("测试") &&
+                dav.Gets == before + 3, "A malformed document cannot poison retries with identical metadata");
+            dav.SetMetadata(document, "Sun, 06 Dec 2026 10:00:00 GMT");
+            dav.ListedTag = dav.GetTag = "\"strong\"";
+            sync.Pull(Snapshot(), null, null, DeviceA);
+            dav.ListedTag = dav.GetTag = null;
+            dav.ListedModified = "Sun, 6 Dec 2026 10:00:00 GMT";
+            sync.Pull(Snapshot(), null, null, DeviceA);
+            Check(dav.Gets == before + 5, "Recheck once when a strong validator disappears");
+            sync.Pull(Snapshot(), null, null, DeviceA);
+            Check(dav.Gets == before + 5, "Accept equivalent one-digit and two-digit days");
         }
     }
 
@@ -326,6 +469,8 @@ internal static class Test
         PreferencesTest();
         CycleTest();
         DavTest();
-        Console.WriteLine("PASS merge, conflicts, rebuild, and WebDAV transport");
+        MetadataCacheTest();
+        UnreliableMetadataTest();
+        Console.WriteLine("PASS merge, conflicts, rebuild, WebDAV transport and metadata cache");
     }
 }

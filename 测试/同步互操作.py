@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 from threading import Thread
+from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
 
@@ -51,7 +52,7 @@ class WebDav(BaseHTTPRequestHandler):
         return self.rfile.read(int(self.headers.get("Content-Length", "0")))
 
     def do_PROPFIND(self):
-        self.body()
+        request = self.body()
         if not self.authorized():
             return
         if self.path != FOLDER or self.headers.get("Depth") != "1":
@@ -60,11 +61,14 @@ class WebDav(BaseHTTPRequestHandler):
         if not self.server.folder_exists:
             self.reply(404)
             return
+        poll = getattr(self.server, "poll", None)
+        if poll:
+            poll.advance(request)
         entries = []
         for path, document in self.server.documents.items():
-            tag = escape(self.etag(document))
+            props = poll.properties(path) if poll else f"<d:getetag>{escape(self.etag(document))}</d:getetag>"
             entries.append(f"<d:response><d:href>{escape(path)}</d:href><d:propstat>"
-                           f"<d:prop><d:getetag>{tag}</d:getetag></d:prop>"
+                           f"<d:prop>{props}</d:prop>"
                            "<d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>")
         listing = '<d:multistatus xmlns:d="DAV:">' + "".join(entries) + "</d:multistatus>"
         self.reply(207, listing.encode("utf-8"))
@@ -85,8 +89,12 @@ class WebDav(BaseHTTPRequestHandler):
         if not self.authorized():
             return
         document = self.server.documents.get(self.path)
+        poll = getattr(self.server, "poll", None)
         if document is None:
             self.reply(404)
+        elif poll:
+            poll.downloads[-1].append(self.path)
+            self.reply(200, document, **{"Last-Modified": poll.modified[self.path]})
         else:
             self.reply(200, document, ETag=self.etag(document))
 
@@ -106,6 +114,62 @@ class WebDav(BaseHTTPRequestHandler):
     @staticmethod
     def etag(document):
         return '"' + sha256(document).hexdigest() + '"'
+
+
+class MetadataPoll:
+    """A DAV folder that omits ETags and returns only requested properties."""
+    changed = FOLDER + ANDROID + ".json"
+    revisions = [(1, "first")] * 5 + [(2, "other"), (3, "longer"), (3, "longer")]
+
+    def __init__(self):
+        devices = (WINDOWS, ANDROID, SECOND_PC, "90000000-0000-0000-0000-000000000000")
+        self.documents = {FOLDER + device + ".json": b'{"version":1,"records":{}}' for device in devices}
+        self.modified = dict.fromkeys(self.documents, "Tue, 15 Dec 2026 10:00:00 GMT")
+        self.downloads = []
+
+    def advance(self, request):
+        self.requested = {prop.tag for prop in ElementTree.fromstring(request).find("{DAV:}prop")}
+        revision, title = self.revisions[len(self.downloads)]
+        self.downloads.append([])
+        # The first edit changes only mtime, the second only byte length.
+        if revision >= 2:
+            self.modified[self.changed] = "Tue, 15 Dec 2026 10:00:01 GMT"
+        version = {"writer": ANDROID, "clock": {ANDROID: revision}, "value": {"BoardTitle": title}}
+        self.documents[self.changed] = json.dumps({"version": 1, "records": {"colors": [version]}}).encode()
+        if revision == 1:
+            self.documents[FOLDER + WINDOWS + ".json"] = self.documents[self.changed]
+
+    def properties(self, path):
+        values = {"getlastmodified": self.modified[path], "getcontentlength": len(self.documents[path])}
+        return "".join(f"<d:{key}>{value}</d:{key}>" for key, value in values.items()
+                       if "{DAV:}" + key in self.requested)
+
+
+def test_polling(client, name, base, dav, restart=False):
+    poll = MetadataPoll()
+    dav.poll = poll
+    dav.documents = poll.documents
+    dav.folder_exists = True
+    dav.writes = []
+    args = [*client, base, WINDOWS, str(len(poll.revisions))]
+    if restart:
+        args.append("restart")
+        name += " (restart each round)"
+    result = subprocess.run(args,
+                            stdout=subprocess.PIPE, check=True, timeout=30)
+    titles = [json.loads(line)["colors"]["BoardTitle"] for line in result.stdout.splitlines()]
+    assert titles == [title for _, title in poll.revisions], f"{name} stale snapshots: {titles}"
+    counts = [len(paths) for paths in poll.downloads]
+    # After a peer edit the server's own file is behind the merged state. Without
+    # a successful PUT a restarted client must recheck it, even if its size is unchanged.
+    expected = [4, 0, 0, 0, 0, 1, 2, 1] if restart else [4, 0, 0, 0, 0, 1, 1, 0]
+    assert counts == expected, f"{name} GETs per poll without ETag: {counts}"
+    assert set(poll.downloads[0]) == set(poll.documents)
+    assert poll.downloads[5] == [poll.changed] and poll.changed in poll.downloads[6]
+    if restart:
+        assert poll.downloads[7] == [FOLDER + WINDOWS + ".json"]
+    assert not dav.writes
+    print(f"PASS {name} GETs per poll without ETag: {counts}")
 
 
 def test_exchange(windows, android, base, temporary_dir, dav):
@@ -226,9 +290,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix="deskcard-sync-test-") as temporary:
         temporary_dir = Path(temporary)
         exe = temporary_dir / "DeskSyncTests.exe"
-        subprocess.run([str(args.framework / "csc.exe"), "/nologo", "/langversion:5", "/codepage:65001",
-                        f"/out:{exe}", f"/r:{args.framework / 'System.Web.Extensions.dll'}",
-                        str(PROJECT / "源码/DeskSync.cs"), str(TEST_DIR / "DeskSyncTests.cs")], check=True)
+        polling_exe = temporary_dir / "DeskSyncPolling.exe"
+        for output in (exe, polling_exe):
+            subprocess.run([str(args.framework / "csc.exe"), "/nologo", "/langversion:5", "/codepage:65001",
+                            f"/out:{output}", f"/r:{args.framework / 'System.Web.Extensions.dll'}",
+                            str(PROJECT / "源码/DeskSync.cs"), str(TEST_DIR / (output.stem + ".cs"))], check=True)
         subprocess.run([str(exe)], check=True)
 
         java_bin = args.java / "bin"
@@ -236,9 +302,9 @@ def main():
         subprocess.run([str(java_bin / "javac.exe"), "--release", "8", "-encoding", "UTF-8",
                         "-classpath", str(args.gson), "-d", str(temporary_dir),
                         str(android_sources / "DriveSync.java"), str(android_sources / "TaskData.java"),
-                        str(TEST_DIR / "DeskSyncInterop.java")], check=True)
+                        str(TEST_DIR / "DeskSyncInterop.java"), str(TEST_DIR / "DeskSyncPolling.java")], check=True)
         classpath = os.pathsep.join((str(temporary_dir), str(args.gson)))
-        java = [str(java_bin / "java.exe"), "-cp", classpath, "com.deskcard.mobile.DeskSyncInterop"]
+        java = [str(java_bin / "java.exe"), "-cp", classpath]
 
         with ThreadingHTTPServer(("127.0.0.1", 0), WebDav) as dav:
             dav.folder_exists = False
@@ -248,7 +314,10 @@ def main():
             server.start()
             try:
                 base = f"http://127.0.0.1:{dav.server_port}/dav/"
-                test_exchange([str(exe)], java, base, temporary_dir, dav)
+                test_exchange([str(exe)], [*java, "com.deskcard.mobile.DeskSyncInterop"], base, temporary_dir, dav)
+                for restart in (False, True):
+                    test_polling([str(polling_exe)], "Windows", base, dav, restart)
+                    test_polling([*java, "com.deskcard.mobile.DeskSyncPolling"], "Android", base, dav, restart)
             finally:
                 dav.shutdown()
                 server.join()
