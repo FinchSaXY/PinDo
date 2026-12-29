@@ -1,10 +1,12 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Net.NetworkInformation;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
+using Microsoft.Win32;
 
 namespace DeskCard
 {
@@ -16,7 +18,10 @@ namespace DeskCard
         private DeskSync syncClient;
         private CloudSettingsDialog syncDialog;
         private bool syncStarted, syncClosed, syncBusy, syncQueued, syncDirty;
-        private bool verifyAllOnNextSync;
+        private SyncFolderMonitor syncFolder;
+        private DateTime lastCheckStarted;
+        private bool retryPending;
+        private bool networkSubscribed, powerSubscribed;
         private string syncError;
 
         private bool SyncEnabled { get { return syncAccount != null && syncAccount.Enabled; } }
@@ -38,8 +43,12 @@ namespace DeskCard
             get
             {
                 string status = syncBusy ? "正在与坚果云同步…" :
-                    syncError != null ? syncError + (SyncEnabled ? " 将自动重试。" : "") :
+                    syncError != null ? syncError + (retryPending ? " 将自动重试一次。" : "") :
                     !SyncEnabled ? "未启用自动同步" : syncDirty ? "本机改动等待同步" : "已启用自动同步";
+                if (SyncEnabled)
+                    status += "\n启动、保存、切回窗口" + (powerSubscribed ? "、唤醒" : "") +
+                        (networkSubscribed ? "、恢复联网" : "") + "时检查。" +
+                        (syncFolder == null ? "" : "\n正在监听坚果云本地目录的变化。");
                 if (syncState != null && syncState.LastSuccess != null)
                     status += "\n上次成功同步  " + syncState.LastSuccess;
                 if (ConflictCount > 0)
@@ -60,7 +69,8 @@ namespace DeskCard
                     syncState = store.ReadSyncCheckpoint(syncAccount.AccountKey);
             }
             catch (Exception) { syncError = "无法读取本机同步设置或进度，请检查文件并重新设置。"; }
-            RequestSync(0);
+            StartSyncSignals();
+            CheckForChanges(0);
             RefreshSyncStatus();
         }
 
@@ -68,19 +78,110 @@ namespace DeskCard
         {
             syncClosed = true;
             syncTimer.Stop();
+            StopSyncSignals();
             if (SyncEnabled && syncState != null && syncState.LastSuccess != null && !store.HasPendingSync && !syncBusy)
             {
-                // Avoid writing the entire checkpoint every two minutes for a timestamp alone.
+                // Persist the timestamp of the last successful no-change check.
                 try { store.SaveSyncCheckpoint(syncAccount.AccountKey, syncState); }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
             }
         }
 
+        private void StartSyncSignals()
+        {
+            if (!SyncEnabled) return;
+            Activated += SyncActivated;
+            // Optional OS notifications can be unavailable in a restricted Windows session.
+            try
+            {
+                NetworkChange.NetworkAvailabilityChanged += SyncNetworkChanged;
+                networkSubscribed = true;
+            }
+            catch (NetworkInformationException) { }
+            catch (NotSupportedException) { }
+            catch (System.Security.SecurityException) { }
+            try
+            {
+                SystemEvents.PowerModeChanged += SyncPowerChanged;
+                powerSubscribed = true;
+            }
+            catch (InvalidOperationException) { }
+            catch (System.Runtime.InteropServices.ExternalException) { }
+            catch (System.Security.SecurityException) { }
+        }
+
+        private void StopSyncSignals()
+        {
+            Activated -= SyncActivated;
+            if (networkSubscribed) NetworkChange.NetworkAvailabilityChanged -= SyncNetworkChanged;
+            if (powerSubscribed) SystemEvents.PowerModeChanged -= SyncPowerChanged;
+            networkSubscribed = powerSubscribed = false;
+            StopSyncFolder();
+        }
+
+        private void StopSyncFolder()
+        {
+            if (syncFolder == null) return;
+            syncFolder.Dispose();
+            syncFolder = null;
+        }
+
+        private void UpdateSyncFolder()
+        {
+            string device = SyncEnabled && !syncAccount.SwitchingAccount && syncState != null ? syncState.Device : null;
+            if (syncFolder != null && syncFolder.Matches(device)) return;
+            StopSyncFolder();
+            if (device != null)
+                syncFolder = SyncFolderMonitor.TryStart(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    device, PostSyncSignal);
+        }
+
+        private void SyncActivated(object sender, EventArgs args)
+        {
+            if (syncClosed || !SyncEnabled || syncBusy || IsBackgroundMode) return;
+            // Modal dialogs also reactivate the owner. Do not check repeatedly on rapid focus changes.
+            TimeSpan elapsed = DateTime.UtcNow - lastCheckStarted;
+            if (elapsed >= TimeSpan.Zero && elapsed < TimeSpan.FromSeconds(5)) return;
+            CheckForChanges(1);
+        }
+
+        private void SyncNetworkChanged(object sender, NetworkAvailabilityEventArgs args)
+        {
+            if (args.IsAvailable) PostSyncSignal(null);
+        }
+
+        private void SyncPowerChanged(object sender, PowerModeChangedEventArgs args)
+        {
+            if (args.Mode == PowerModes.Resume) PostSyncSignal(null);
+        }
+
+        // FileSystemWatcher and system events arrive on background threads. Reject
+        // callbacks queued before shutdown, a settings change, or a watcher restart.
+        private void PostSyncSignal(SyncFolderMonitor source)
+        {
+            var account = syncAccount;
+            if (account == null || Dispatcher.HasShutdownStarted) return;
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                if (syncClosed || account != syncAccount || !SyncEnabled) return;
+                if (source != null && source != syncFolder) return;
+                CheckForChanges(1);
+            }));
+        }
+
+        private void CheckForChanges(int seconds)
+        {
+            if (syncClosed || !SyncEnabled) return;
+            if (syncBusy) syncQueued = true;
+            else if (!syncTimer.IsEnabled || seconds == 0 || retryPending) ScheduleSync(seconds);
+        }
+
         private void RequestSync(int seconds = 2)
         {
             if (syncClosed || !SyncEnabled) return;
             syncDirty = true;
+            retryPending = false;
             if (syncBusy) syncQueued = true;
             else ScheduleSync(seconds);
         }
@@ -111,8 +212,12 @@ namespace DeskCard
         {
             syncTimer.Stop();
             if (syncClosed || !SyncEnabled || syncBusy) return;
-            if (SyncBlocked()) { ScheduleSync(unsaved ? 30 : 3); return; }
+            if (unsaved) return; // A successful local save will request synchronization.
+            if (SyncBlocked()) { ScheduleSync(3); return; }
             var account = syncAccount;
+            bool isRetry = retryPending;
+            retryPending = false;
+            lastCheckStarted = DateTime.UtcNow;
             syncBusy = true;
             syncQueued = false;
             syncError = null;
@@ -126,14 +231,14 @@ namespace DeskCard
                 }
                 if (!store.HasStoredTasks) store.Save(items);
                 var state = syncState ?? store.ReadSyncCheckpoint(account.AccountKey);
-                bool verifyAll = verifyAllOnNextSync;
-                verifyAllOnNextSync = false;
-                if (syncClient == null || verifyAll)
+                UpdateSyncFolder();
+                if (syncFolder != null) syncFolder.BeginCheck();
+                if (syncClient == null)
                     syncClient = new DeskSync(new Uri("https://dav.jianguoyun.com/dav/"), account.Email, account.Password());
                 var client = syncClient;
                 string local = LocalSnapshot();
                 var result = await Task.Run(() => client.Pull(local, state.Baseline, state.Document, state.Device,
-                    !account.SwitchingAccount, verifyAll ? null : state.VerifiedFiles));
+                    !account.SwitchingAccount, state.VerifiedFiles));
                 if (syncClosed || account != syncAccount) return;
                 if (SyncBlocked() || local != LocalSnapshot())
                 {
@@ -153,18 +258,26 @@ namespace DeskCard
                     store.SaveSyncSettings(account);
                 }
                 if (result.NeedsPublish)
-                    await Task.Run(() => client.Publish(state.Device, result.Document));
-                if (syncClosed || account != syncAccount) return;
-                syncDirty = syncQueued || LocalSnapshot() != syncState.Baseline;
+                {
+                    syncDirty = true;
+                    var receipt = await Task.Run(() => client.Publish(state.Device, result.Document));
+                    if (syncClosed || account != syncAccount) return;
+                    if (receipt != null)
+                        syncState.VerifiedFiles[receipt.Key] = receipt.ConfirmedAt;
+                }
+                syncDirty = LocalSnapshot() != syncState.Baseline;
                 string previous = syncState.LastSuccess;
                 syncState.LastSuccess = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
                 if (changed || metadataChanged || result.NeedsPublish || previous == null)
                     store.SaveSyncCheckpoint(account.AccountKey, syncState);
+                if (syncFolder == null) UpdateSyncFolder();
             }
             catch (Exception error)
             {
                 if (!syncClosed && account == syncAccount)
                 {
+                    retryPending = !isRetry && (error is System.Net.WebException ||
+                        error.InnerException is System.Net.WebException || true.Equals(error.Data["Retryable"]));
                     if (error is System.Security.Cryptography.CryptographicException)
                         syncError = "无法解密应用密码，请在同步设置里重新填写。";
                     else if (error is System.Net.WebException)
@@ -178,7 +291,8 @@ namespace DeskCard
                 syncBusy = false;
                 if (!syncClosed)
                 {
-                    ScheduleSync(syncQueued ? 2 : 120);
+                    if (syncQueued) ScheduleSync(2);
+                    else if (retryPending) ScheduleSync(120);
                     RefreshSyncStatus();
                 }
             }
@@ -264,20 +378,24 @@ namespace DeskCard
                 updated.SwitchingAccount = syncAccount != null && (syncAccount.SwitchingAccount || (enabled && !same));
                 var state = enabled ? store.ReadSyncCheckpoint(updated.AccountKey) : null;
                 store.SaveSyncSettings(updated);
+                StopSyncSignals();
                 syncAccount = updated;
                 syncState = state;
                 syncClient = null;
                 syncError = null;
+                syncDirty = syncQueued = retryPending = false;
+                lastCheckStarted = DateTime.MinValue;
                 syncTimer.Stop();
-                if (enabled) RequestSync(0);
+                StartSyncSignals();
+                if (enabled) CheckForChanges(0);
                 RefreshSyncStatus();
                 dialog.Close();
             };
             dialog.SyncNow = delegate
             {
                 if (!SyncEnabled || syncBusy) return;
-                verifyAllOnNextSync = true;
-                RequestSync(0);
+                retryPending = false;
+                CheckForChanges(0);
                 RefreshSyncStatus();
             };
             dialog.Review = ReviewSyncConflicts;

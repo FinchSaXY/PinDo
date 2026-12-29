@@ -39,6 +39,8 @@ public final class DriveSyncTest {
 
     public static void main(String[] args) throws Exception {
         bothDirections();
+        reuseConfirmedUpload();
+        neverTrustUnconfirmedUploads();
         cacheByMetadata();
         cacheExpiryAndInvalidation();
         rejectUnreliableMetadata();
@@ -48,6 +50,60 @@ public final class DriveSyncTest {
         rejectUnsafeResponses();
         if (args.length == 1) verifyHostname(Path.of(args[0]));
         System.out.println("DriveSyncTest passed");
+    }
+
+    private static void reuseConfirmedUpload() throws Exception {
+        try (FakeDav dav = new FakeDav()) {
+            dav.confirmUpload = true;
+            DriveSync client = dav.client();
+            DriveSync.Result local = client.pull(snapshot(task(P, "已上传")), null, null, A);
+            int checks = dav.listings;
+            DriveSync.UploadReceipt receipt = client.publish(A, local.document);
+            require(receipt != null && dav.listings == checks && dav.reads == 0);
+            JsonObject progress = local.verifiedFiles.deepCopy();
+            receipt.record(progress);
+            require(local.verifiedFiles.size() == 0 && progress.size() == 1);
+            // Cold restart immediately after the PUT, without another pull on the original client.
+            DriveSync.Result cold = dav.client().pull(local.snapshot, local.snapshot, local.document,
+                    A, true, progress);
+            require(dav.reads == 0 && !cold.needsPublish && cold.snapshot.equals(local.snapshot));
+            DriveSync.Result confirmed = client.pull(local.snapshot, local.snapshot, local.document, A);
+            require(dav.reads == 0 && !confirmed.needsPublish);
+            DriveSync.Result restored = dav.client().pull(confirmed.snapshot, confirmed.snapshot, confirmed.document,
+                    A, true, confirmed.verifiedFiles);
+            require(dav.reads == 0 && !restored.needsPublish && restored.snapshot.equals(local.snapshot));
+            JsonObject changed = snapshot(task(P, "新版本"));
+            DriveSync.Result revised = client.pull(changed, local.snapshot, local.document, A);
+            client.publish(A, revised.document);
+            DriveSync.Result refreshed = dav.client().pull(local.snapshot, local.snapshot, local.document,
+                    A, true, progress);
+            require(dav.reads == 1 && refreshed.snapshot.equals(changed));
+        }
+    }
+
+    private static void neverTrustUnconfirmedUploads() throws Exception {
+        try (FakeDav dav = new FakeDav()) {
+            DriveSync client = dav.client();
+            DriveSync.Result local = client.pull(snapshot(task(P, "未确认")), null, null, A);
+            require(client.publish(A, local.document) == null);
+            dav.weakUpload = true;
+            require(client.publish(A, local.document) == null);
+            dav.weakUpload = false;
+            dav.confirmUpload = true;
+            for (int status : new int[]{401, 403, 429, 507, 503}) {
+                dav.putFailure = status;
+                try {
+                    client.publish(A, local.document);
+                    throw new AssertionError("Failed uploads must not return a receipt");
+                } catch (DriveSync.ServerException failure) {
+                    require(failure.status == status && failure.retryInBackground() == (status == 503));
+                }
+            }
+            require(local.verifiedFiles.size() == 0);
+            DriveSync.Result checked = client.pull(local.snapshot, local.snapshot, local.document,
+                    A, true, local.verifiedFiles);
+            require(dav.reads == 1 && !checked.needsPublish);
+        }
     }
 
     private static void cacheByMetadata() throws Exception {
@@ -400,6 +456,9 @@ public final class DriveSyncTest {
         volatile boolean exists;
         volatile boolean redirect;
         volatile boolean omitGetTag;
+        volatile boolean confirmUpload;
+        volatile boolean weakUpload;
+        volatile int putFailure;
         volatile boolean chunkedGet;
         volatile boolean askedForMetadata;
         volatile String getModified;
@@ -458,8 +517,7 @@ public final class DriveSyncTest {
                 if ("PROPFIND".equals(method)) {
                     listings++;
                     String query = new String(request, StandardCharsets.UTF_8);
-                    askedForMetadata = query.contains("getetag") && query.contains("getlastmodified")
-                            && query.contains("getcontentlength");
+                    askedForMetadata = query.contains("<d:allprop/>");
                     require("1".equals(exchange.getRequestHeaders().getFirst("Depth")));
                     if (redirect) {
                         exchange.getResponseHeaders().set("Location", "/external");
@@ -473,7 +531,9 @@ public final class DriveSyncTest {
                         for (Map.Entry<String, String> file : files.entrySet()) {
                             xml.append("<d:response><d:href>").append(FOLDER).append(file.getKey())
                                     .append(".json</d:href><d:propstat><d:prop><d:getetag>")
-                                    .append(etag(file.getValue())).append("</d:getetag></d:prop>")
+                                    .append(etag(file.getValue())).append("</d:getetag><d:getcontentlength>")
+                                    .append(file.getValue().getBytes(StandardCharsets.UTF_8).length)
+                                    .append("</d:getcontentlength></d:prop>")
                                     .append("<d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>");
                         }
                         respond(exchange, 207, xml.append("</d:multistatus>").toString(), true);
@@ -498,6 +558,12 @@ public final class DriveSyncTest {
                         String document = new String(request, StandardCharsets.UTF_8);
                         JsonElement parsed = JsonParser.parseString(document);
                         require(parsed.isJsonObject());
+                        if (weakUpload) exchange.getResponseHeaders().set("ETag", "W/" + etag(document));
+                        if (confirmUpload) exchange.getResponseHeaders().set("ETag", etag(document));
+                        if (putFailure != 0) {
+                            exchange.sendResponseHeaders(putFailure, -1);
+                            return;
+                        }
                         files.put(device, document);
                         exchange.sendResponseHeaders(204, -1);
                     } else {

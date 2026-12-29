@@ -30,9 +30,10 @@ namespace DeskCard
         private static readonly string[] Profiles = { Colors, Statuses };
         private static readonly object[] EmptyArray = new object[0];
         private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
+        // Nutstore returns getetag for allprop, but omits it for an explicit getetag request.
         private static readonly byte[] ListingRequest = Utf8.GetBytes(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
-            "<propfind xmlns=\"DAV:\"><prop><getetag/><getlastmodified/><getcontentlength/></prop></propfind>");
+            "<d:propfind xmlns:d=\"DAV:\"><d:allprop/></d:propfind>");
         private static readonly TimeSpan MetadataLifetime = TimeSpan.FromHours(6);
 
         private sealed class Revision
@@ -52,7 +53,9 @@ namespace DeskCard
 
             internal string MetadataKey(string device)
             {
-                if (Etag != null || !HasMetadata) return null;
+                if (Etag != null)
+                    return string.Format(CultureInfo.InvariantCulture, "{0}/etag/{1}/{2}", device, Length ?? -1, Etag);
+                if (!HasMetadata) return null;
                 return string.Format(CultureInfo.InvariantCulture, "{0}/{1}/{2}", device, Modified.Value.Ticks, Length.Value);
             }
         }
@@ -66,7 +69,8 @@ namespace DeskCard
             internal bool Matches(FileProperties listed, DateTime now)
             {
                 if (listed.Etag != null || Properties.Etag != null)
-                    return listed.Etag != null && listed.Etag == Properties.Etag;
+                    return listed.Etag != null && listed.Etag == Properties.Etag &&
+                        (!listed.Length.HasValue || !Properties.Length.HasValue || listed.Length == Properties.Length);
                 // DAV timestamps can have one-second precision. Bound missed same-size edits,
                 // measuring from the GET itself, never from a later cache hit.
                 return listed.HasMetadata && listed.Modified == Properties.Modified && listed.Length == Properties.Length &&
@@ -119,13 +123,38 @@ namespace DeskCard
             return result;
         }
 
-        internal void Publish(string device, string document)
+        internal sealed class UploadReceipt
+        {
+            internal readonly string Key;
+            internal readonly long ConfirmedAt;
+
+            internal UploadReceipt(string key, long confirmedAt)
+            {
+                Key = key;
+                ConfirmedAt = confirmedAt;
+            }
+        }
+
+        internal UploadReceipt Publish(string device, string document)
         {
             RequireId(device);
             ReadDocument(document);
-            using (var response = OpenResponse("PUT", DeviceUri(device), Utf8.GetBytes(document), "application/json; charset=utf-8"))
+            var body = Utf8.GetBytes(document);
+            using (var response = OpenResponse("PUT", DeviceUri(device), body, "application/json; charset=utf-8"))
+            {
                 RequireSuccess(response);
-            cache.Remove(device);
+                cache.Remove(device);
+                if (response.StatusCode != HttpStatusCode.OK && response.StatusCode != HttpStatusCode.Created &&
+                    response.StatusCode != HttpStatusCode.NoContent)
+                    throw new IOException("坚果云未确认保存，请稍后重新同步。");
+                // Only trust the bytes we sent when the server confirms the stored version.
+                string tag = StrongEtag(response.Headers[HttpResponseHeader.ETag]);
+                if (tag == null) return null;
+                var receipt = new FileProperties { Etag = tag, Length = body.Length };
+                var now = utcNow();
+                cache[device] = new RemoteFile { Properties = receipt, Document = document, DownloadedUtc = now };
+                return new UploadReceipt(receipt.MetadataKey(device), now.Ticks);
+            }
         }
 
         internal static DeskSyncResult Merge(string local, string baseline, string document, string device,
@@ -686,7 +715,8 @@ namespace DeskCard
                 // Reuse only its metadata, never store a second copy of the remote notes.
                 long fetched;
                 if (cached == null && previous != null && key != null && previous.TryGetValue(key, out fetched) &&
-                    fetched > 0 && started.Ticks >= fetched && started.Ticks - fetched < MetadataLifetime.Ticks)
+                    fetched > 0 && (file.Value.Etag != null ||
+                        (started.Ticks >= fetched && started.Ticks - fetched < MetadataLifetime.Ticks)))
                 {
                     verified[key] = fetched;
                     if (file.Key == device) documents.Add(device, document);
@@ -852,7 +882,11 @@ namespace DeskCard
             {
                 var response = ex.Response as HttpWebResponse;
                 if (response == null)
-                    throw new IOException("无法连接坚果云同步服务，请检查网络后重试。", ex);
+                {
+                    var error = new IOException("无法连接坚果云同步服务，请检查网络后重试。", ex);
+                    error.Data["Retryable"] = true;
+                    throw error;
+                }
                 return response;
             }
         }
@@ -865,7 +899,12 @@ namespace DeskCard
             if (status == 507)
                 throw new IOException("坚果云存储空间或流量额度不足，请查看账户信息。");
             if (status < 200 || status >= 300)
-                throw new IOException("坚果云请求失败（HTTP " + status.ToString(CultureInfo.InvariantCulture) + "）。");
+            {
+                var error = new IOException("坚果云请求失败（HTTP " + status.ToString(CultureInfo.InvariantCulture) + "）。");
+                if (status == 408 || status == 429 || (status >= 500 && status < 600))
+                    error.Data["Retryable"] = true;
+                throw error;
+            }
         }
     }
 }

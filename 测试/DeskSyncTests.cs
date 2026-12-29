@@ -157,6 +157,8 @@ internal static class Test
         internal volatile string GetModified;
         internal volatile bool Hidden;
         internal volatile bool MissingOnGet;
+        internal volatile bool ConfirmUpload;
+        internal volatile int PutStatus = 201;
         private volatile bool exists;
         internal volatile int Gets;
         internal volatile int Puts;
@@ -233,8 +235,7 @@ internal static class Test
                         using (var reader = new StreamReader(request.InputStream))
                         {
                             string query = reader.ReadToEnd();
-                            Check(query.Contains("getetag") && query.Contains("getlastmodified") &&
-                                query.Contains("getcontentlength"), "Request all available validators");
+                            Check(query.Contains("<d:allprop/>"), "Request all properties for Nutstore version tags");
                         }
                         if (!exists)
                             Reply(response, 404);
@@ -244,7 +245,9 @@ internal static class Test
                                     ListedModified, ListedLength)) +
                                 Href(Folder + "nested/" + Task + ".json", "\"nested\"") +
                                 Href("https://example.invalid" + Folder + Orphan + ".json", "\"foreign\"") +
-                                (own == null ? "" : Href(Folder + DeviceA + ".json", "\"mine\"")) + "</d:multistatus>");
+                                (own == null ? "" : Href(Folder + DeviceA + ".json", "\"mine\"", null,
+                                    Encoding.UTF8.GetByteCount(own).ToString(System.Globalization.CultureInfo.InvariantCulture))) +
+                                "</d:multistatus>");
                         break;
                     case "MKCOL":
                         Check(path.TrimEnd('/') == Folder.TrimEnd('/'), "Collection creation path");
@@ -278,7 +281,8 @@ internal static class Test
                         Puts++;
                         using (var reader = new StreamReader(request.InputStream))
                             own = reader.ReadToEnd();
-                        Reply(response, 201);
+                        if (ConfirmUpload) response.Headers["ETag"] = "\"mine\"";
+                        Reply(response, PutStatus);
                         break;
                     default:
                         Reply(response, 405);
@@ -305,7 +309,7 @@ internal static class Test
             var pulled = sync.Pull(Snapshot(), null, null, DeviceA);
             Check(pulled.NeedsPublish && dav.Mkcols == 1 && dav.Gets == 1 && dav.Puts == 0,
                 "Pull creates WebDAV folder, validates hrefs, and does not PUT");
-            sync.Publish(DeviceA, pulled.Document);
+            Check(sync.Publish(DeviceA, pulled.Document) == null, "PUT without validator cannot confirm a version");
             var repeated = sync.Pull(pulled.Snapshot, pulled.Snapshot, pulled.Document, DeviceA);
             Check(!repeated.NeedsPublish && dav.Puts == 1 && dav.Gets == 2, "Repeated pull reuses peer ETag");
             now = now.AddDays(1);
@@ -322,6 +326,23 @@ internal static class Test
             sync.Publish(DeviceA, pulled.Document);
             sync.Pull(repeated.Snapshot, repeated.Snapshot, repeated.Document, DeviceA);
             Check(dav.Gets == 5 && dav.Puts == 2, "Successful PUT invalidates the local device entry");
+            dav.ConfirmUpload = true;
+            var receipt = sync.Publish(DeviceA, pulled.Document);
+            Check(receipt != null, "Strong PUT validator must be available for the checkpoint");
+            pulled.VerifiedFiles.Add(receipt.Key, receipt.ConfirmedAt);
+            var reopened = new DeskSync(dav.Base, "sync@example.invalid", "fake-app-password", () => now.AddDays(1));
+            var afterPut = reopened.Pull(pulled.Snapshot, pulled.Snapshot, pulled.Document, DeviceA, true, pulled.VerifiedFiles);
+            Check(dav.Gets == 5 && !afterPut.NeedsPublish, "Restart just after a confirmed upload must not re-download it");
+            var confirmed = sync.Pull(repeated.Snapshot, repeated.Snapshot, repeated.Document, DeviceA);
+            Check(dav.Gets == 5 && dav.Puts == 3 && !confirmed.NeedsPublish, "Confirmed PUT skips the self-download");
+            var fresh = new DeskSync(dav.Base, "sync@example.invalid", "fake-app-password", () => now.AddDays(7));
+            var later = fresh.Pull(confirmed.Snapshot, confirmed.Snapshot, confirmed.Document, DeviceA, true, confirmed.VerifiedFiles);
+            Check(dav.Gets == 5 && !later.NeedsPublish, "Unchanged versions survive a week and a restart");
+            dav.PutStatus = 202;
+            bool unconfirmed = false;
+            try { sync.Publish(DeviceA, pulled.Document); }
+            catch (IOException) { unconfirmed = true; }
+            Check(unconfirmed, "An accepted but incomplete PUT must not confirm the upload");
         }
     }
 

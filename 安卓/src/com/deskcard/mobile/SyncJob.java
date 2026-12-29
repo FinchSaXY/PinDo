@@ -14,10 +14,21 @@ public final class SyncJob extends JobService {
     private static final long INTERVAL = 15 * 60_000L;
     private Consumer<Boolean> completion;
 
-    static boolean schedule(Context context, boolean enabled) {
+    // Older versions persisted this job for every synced account, even without reminders.
+    static boolean cancelIfRemindersOff(Context context) {
+        try {
+            if (ReminderReceiver.enabled(context)) return false;
+            schedule(context, false);
+        } catch (RuntimeException ignored) {
+            // Skip background access if the preference or scheduler is unavailable.
+        }
+        return true;
+    }
+
+    static boolean schedule(Context context, boolean syncEnabled) {
         JobScheduler scheduler = context.getSystemService(JobScheduler.class);
         if (scheduler == null) return false;
-        if (!enabled) {
+        if (!syncEnabled || !ReminderReceiver.enabled(context)) {
             scheduler.cancel(ID);
         } else if (scheduler.getPendingJob(ID) == null) {
             JobInfo periodic = new JobInfo.Builder(ID, new ComponentName(context, SyncJob.class))
@@ -32,6 +43,7 @@ public final class SyncJob extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters parameters) {
+        if (cancelIfRemindersOff(this)) return false;
         completion = retry -> {
             completion = null;
             jobFinished(parameters, retry);
@@ -44,6 +56,6 @@ public final class SyncJob extends JobService {
     public boolean onStopJob(JobParameters parameters) {
         MainActivity.cancelBackgroundSync(completion);
         completion = null;
-        return true;
+        return ReminderReceiver.enabled(this);
     }
 }

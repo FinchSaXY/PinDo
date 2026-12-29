@@ -192,10 +192,16 @@ internal static class WindowsSyncTests
         WaitUntil(() => field("syncError") != null);
         var pending = store.ReadSyncCheckpoint(account.AccountKey);
         Require(pending.Document != null && pending.LastSuccess == null, "Failed publish lost checkpoint");
+        Require(pending.VerifiedFiles == null || pending.VerifiedFiles.Count == 0, "Failed PUT was marked as verified");
         var timer = (DispatcherTimer)field("syncTimer");
         Require(timer.IsEnabled && timer.Interval.TotalSeconds == 120, "Retry was not scheduled");
         timer.Interval = TimeSpan.FromMilliseconds(50);
         WaitUntil(() => ((SyncCheckpoint)field("syncState")).LastSuccess != null);
+        Require(!timer.IsEnabled, "Successful retry must not start idle polling");
+        var uploaded = store.ReadSyncCheckpoint(account.AccountKey);
+        Require(uploaded.VerifiedFiles != null && uploaded.VerifiedFiles.Count == 1 &&
+            uploaded.VerifiedFiles.Keys.Single().StartsWith(windows + "/etag/"),
+            "Confirmed PUT must be saved before the next pull");
         string empty = "{\"tasks\":[],\"colors\":{},\"statuses\":{}}";
         var copy = phone.Pull(empty, null, null, android);
         Require(copy.Snapshot.Contains("自动上传"), "Retry did not publish");
@@ -211,6 +217,7 @@ internal static class WindowsSyncTests
         call("Save");
         Require(timer.Interval.TotalSeconds == 2, "Save did not request immediate sync");
         WaitUntil(() => !(bool)field("syncBusy") && tasks.Single().Steps.Single().Title == "手机修改");
+        Require(!timer.IsEnabled, "A successful edit must not enable polling");
         var check = phone.Pull(remote.Snapshot, remote.Snapshot, remote.Document, android);
         Require(check.Snapshot.Contains("保存后上传") && check.Conflicts == 0, "Concurrent parent/child updates did not merge");
         Require(store.Load().Single().Steps.Single().Title == "手机修改", "Downloaded child not saved");

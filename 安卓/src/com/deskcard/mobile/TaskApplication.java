@@ -11,6 +11,7 @@ public final class TaskApplication extends Application {
 
     @Override public void onCreate() {
         super.onCreate();
+        SyncJob.cancelIfRemindersOff(this);
         Thread.UncaughtExceptionHandler handler = Thread.getDefaultUncaughtExceptionHandler();
         if (handler == null) return;
         Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {

@@ -117,22 +117,27 @@ class WebDav(BaseHTTPRequestHandler):
 
 
 class MetadataPoll:
-    """A DAV folder that omits ETags and returns only requested properties."""
+    """Serve either no ETags or Nutstore-style bare ETags only with DAV:allprop."""
     changed = FOLDER + ANDROID + ".json"
     revisions = [(1, "first")] * 5 + [(2, "other"), (3, "longer"), (3, "longer")]
 
-    def __init__(self):
+    def __init__(self, tagged):
+        self.tagged = tagged
+        self.allprop = []
         devices = (WINDOWS, ANDROID, SECOND_PC, "90000000-0000-0000-0000-000000000000")
         self.documents = {FOLDER + device + ".json": b'{"version":1,"records":{}}' for device in devices}
         self.modified = dict.fromkeys(self.documents, "Tue, 15 Dec 2026 10:00:00 GMT")
         self.downloads = []
 
     def advance(self, request):
-        self.requested = {prop.tag for prop in ElementTree.fromstring(request).find("{DAV:}prop")}
+        root = ElementTree.fromstring(request)
+        self.allprop.append(root.tag == "{DAV:}propfind" and [p.tag for p in root] == ["{DAV:}allprop"])
+        self.requested = {prop.tag for prop in root.findall("{DAV:}prop/*")}
         revision, title = self.revisions[len(self.downloads)]
         self.downloads.append([])
-        # The first edit changes only mtime, the second only byte length.
-        if revision >= 2:
+        # With ETags the first edit keeps both mtime and byte length unchanged.
+        # Without them the first edit changes mtime, the second only byte length.
+        if not self.tagged and revision >= 2:
             self.modified[self.changed] = "Tue, 15 Dec 2026 10:00:01 GMT"
         version = {"writer": ANDROID, "clock": {ANDROID: revision}, "value": {"BoardTitle": title}}
         self.documents[self.changed] = json.dumps({"version": 1, "records": {"colors": [version]}}).encode()
@@ -141,35 +146,38 @@ class MetadataPoll:
 
     def properties(self, path):
         values = {"getlastmodified": self.modified[path], "getcontentlength": len(self.documents[path])}
+        if self.tagged and self.allprop[-1]:
+            values["getetag"] = sha256(self.documents[path]).hexdigest()
         return "".join(f"<d:{key}>{value}</d:{key}>" for key, value in values.items()
-                       if "{DAV:}" + key in self.requested)
+                       if self.allprop[-1] or "{DAV:}" + key in self.requested)
 
 
-def test_polling(client, name, base, dav, restart=False):
-    poll = MetadataPoll()
+def test_polling(client, name, base, dav, restart, tagged):
+    poll = MetadataPoll(tagged)
     dav.poll = poll
     dav.documents = poll.documents
     dav.folder_exists = True
     dav.writes = []
-    args = [*client, base, WINDOWS, str(len(poll.revisions))]
-    if restart:
-        args.append("restart")
-        name += " (restart each round)"
-    result = subprocess.run(args,
-                            stdout=subprocess.PIPE, check=True, timeout=30)
+    # Pause beyond the fallback TTL after the first pull, then simulate rapid edits.
+    mode = "restart" if restart else "resident"
+    args = [*client, base, WINDOWS, str(len(poll.revisions)), mode, "7" if tagged else "0"]
+    name += f" ({mode}, {'bare ETag, 7h' if tagged else 'no ETag'})"
+    result = subprocess.run(args, stdout=subprocess.PIPE, check=True, timeout=30)
+    assert poll.allprop == [True] * len(poll.revisions), f"{name} expected DAV:allprop every round"
     titles = [json.loads(line)["colors"]["BoardTitle"] for line in result.stdout.splitlines()]
     assert titles == [title for _, title in poll.revisions], f"{name} stale snapshots: {titles}"
     counts = [len(paths) for paths in poll.downloads]
     # After a peer edit the server's own file is behind the merged state. Without
     # a successful PUT a restarted client must recheck it, even if its size is unchanged.
     expected = [4, 0, 0, 0, 0, 1, 2, 1] if restart else [4, 0, 0, 0, 0, 1, 1, 0]
-    assert counts == expected, f"{name} GETs per poll without ETag: {counts}"
+    assert counts == expected, f"{name} GETs per poll: {counts}"
     assert set(poll.downloads[0]) == set(poll.documents)
-    assert poll.downloads[5] == [poll.changed] and poll.changed in poll.downloads[6]
+    assert poll.downloads[5] == [poll.changed]
+    assert set(poll.downloads[6]) == ({poll.changed, FOLDER + WINDOWS + ".json"} if restart else {poll.changed})
     if restart:
         assert poll.downloads[7] == [FOLDER + WINDOWS + ".json"]
     assert not dav.writes
-    print(f"PASS {name} GETs per poll without ETag: {counts}")
+    print(f"PASS {name} GETs per poll: {counts}")
 
 
 def test_exchange(windows, android, base, temporary_dir, dav):
@@ -315,9 +323,10 @@ def main():
             try:
                 base = f"http://127.0.0.1:{dav.server_port}/dav/"
                 test_exchange([str(exe)], [*java, "com.deskcard.mobile.DeskSyncInterop"], base, temporary_dir, dav)
-                for restart in (False, True):
-                    test_polling([str(polling_exe)], "Windows", base, dav, restart)
-                    test_polling([*java, "com.deskcard.mobile.DeskSyncPolling"], "Android", base, dav, restart)
+                for tagged in (False, True):
+                    for restart in (False, True):
+                        test_polling([str(polling_exe)], "Windows", base, dav, restart, tagged)
+                        test_polling([*java, "com.deskcard.mobile.DeskSyncPolling"], "Android", base, dav, restart, tagged)
             finally:
                 dav.shutdown()
                 server.join()

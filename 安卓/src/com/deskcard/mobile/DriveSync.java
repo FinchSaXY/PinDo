@@ -64,9 +64,9 @@ final class DriveSync {
     private static final long METADATA_TTL = TimeUnit.HOURS.toMillis(6);
     private static final DateTimeFormatter HTTP_DATE = DateTimeFormatter
             .ofPattern("EEE, d MMM uuuu HH:mm:ss 'GMT'", Locale.US).withResolverStyle(ResolverStyle.STRICT);
+    // Nutstore includes opaque version tags only for allprop, not an explicit property list.
     private static final byte[] LIST = ("<?xml version=\"1.0\" encoding=\"utf-8\"?>"
-            + "<d:propfind xmlns:d=\"DAV:\"><d:prop><d:getetag/><d:getlastmodified/><d:getcontentlength/>"
-            + "</d:prop></d:propfind>")
+            + "<d:propfind xmlns:d=\"DAV:\"><d:allprop/></d:propfind>")
             .getBytes(StandardCharsets.UTF_8);
     private static final ScheduledThreadPoolExecutor DEADLINES = new ScheduledThreadPoolExecutor(1, task -> {
         Thread timer = new Thread(task, "DeskCard-WebDAV-timeout");
@@ -159,7 +159,8 @@ final class DriveSync {
             if (key != null && previous != null && !cache.containsKey(name)) {
                 long fetched = verifiedAt(previous.get(key));
                 long current = now.getAsLong();
-                if (fetched > 0 && current >= fetched && current - fetched < METADATA_TTL) {
+                if (fetched > 0 && (file.getValue().etag != null ||
+                        (current >= fetched && current - fetched < METADATA_TTL))) {
                     verified.put(key, fetched);
                     if (device.equals(name)) own = document;
                     continue;
@@ -213,15 +214,36 @@ final class DriveSync {
         }
     }
 
-    void publish(String device, JsonObject document) throws IOException {
+    static final class UploadReceipt {
+        private final String key;
+        private final long confirmedAt;
+
+        private UploadReceipt(String key, long confirmedAt) {
+            this.key = key;
+            this.confirmedAt = confirmedAt;
+        }
+
+        void record(JsonObject verifiedFiles) {
+            verifiedFiles.addProperty(key, confirmedAt);
+        }
+    }
+
+    UploadReceipt publish(String device, JsonObject document) throws IOException {
         requireId(device);
         new Records().read(document);
         byte[] payload = document.toString().getBytes(StandardCharsets.UTF_8);
+        String tag;
         try (Response response = request("PUT", directory.resolve(device + ".json"), null,
                 "application/json; charset=utf-8", payload)) {
             response.require(200, 201, 204);
-            cache.remove(device);
+            tag = strongEtag(response.headers.get("etag"));
         }
+        cache.remove(device);
+        if (tag == null) return null;
+        Metadata uploaded = new Metadata(tag, payload.length);
+        long confirmedAt = now.getAsLong();
+        cache.put(device, new Cached(uploaded, document.deepCopy(), confirmedAt));
+        return new UploadReceipt(uploaded.metadataKey(device), confirmedAt);
     }
 
     private static void capture(Records records, JsonObject local, JsonObject baseline, String device, boolean sameAccount)
@@ -810,14 +832,24 @@ final class DriveSync {
             length = byteLength(properties.get("getcontentlength"));
         }
 
+        Metadata(String etag, long length) {
+            this.etag = etag;
+            this.length = length;
+            this.modified = null;
+        }
+
         String metadataKey(String device) {
-            if (etag != null || modified == null || length < 0) return null;
+            if (etag != null) return device + "/etag/" + length + "/" + etag;
+            if (modified == null || length < 0) return null;
             return device + "/" + modified + "/" + length;
         }
 
         boolean matches(Cached old, long now) {
             Metadata previous = old.metadata;
-            if (etag != null || previous.etag != null) return etag != null && etag.equals(previous.etag);
+            if (etag != null || previous.etag != null) {
+                return etag != null && etag.equals(previous.etag)
+                        && (length < 0 || previous.length < 0 || length == previous.length);
+            }
             // Nutstore may omit ETags. Same-size edits in the same second need a bounded recheck.
             long age = now - old.downloadedAt;
             return age >= 0 && age < METADATA_TTL && modified != null && modified.equals(previous.modified)
@@ -909,6 +941,11 @@ final class DriveSync {
                     : status == 507 ? "坚果云存储空间或流量额度不足。"
                     : "坚果云返回错误（HTTP " + status + "）。");
             this.status = status;
+        }
+
+        boolean retryInBackground() {
+            // Credentials, rate limits and exhausted quota should wait for the next normal check.
+            return status == 408 || (status >= 500 && status < 600 && status != 501 && status != 505 && status != 507);
         }
     }
 

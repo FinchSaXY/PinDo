@@ -16,11 +16,16 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import android.os.Build;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Looper;
@@ -99,19 +104,37 @@ public final class StartupTest {
         }
     }
 
-    @Test public void persistedSyncJob() {
+    @Test public void backgroundSyncRequiresRemindersAndSync() {
         Context context = RuntimeEnvironment.getApplication();
         JobScheduler scheduler = context.getSystemService(JobScheduler.class);
+        int id = 0x44435331;
+        assertFalse(ReminderReceiver.enabled(context));
+        // Simulate the unconditional persisted job left by an older app version.
+        JobInfo old = new JobInfo.Builder(id, new ComponentName(context, SyncJob.class))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(900_000L).setPersisted(true).build();
+        assertEquals(JobScheduler.RESULT_SUCCESS, scheduler.schedule(old));
+        SyncJob.cancelIfRemindersOff(context);
+        assertNull(scheduler.getPendingJob(id));
+        assertTrue(SyncJob.schedule(context, true));
+        assertNull(scheduler.getPendingJob(id));
+        ReminderReceiver.setLevels(context, ReminderReceiver.MEETINGS);
+        assertTrue(SyncJob.schedule(context, false));
+        assertNull(scheduler.getPendingJob(id));
         assertTrue(SyncJob.schedule(context, true));
         assertTrue(SyncJob.schedule(context, true));
         assertEquals(1, scheduler.getAllPendingJobs().size());
-        JobInfo job = scheduler.getAllPendingJobs().get(0);
+        JobInfo job = scheduler.getPendingJob(id);
         assertEquals(SyncJob.class.getName(), job.getService().getClassName());
         assertTrue(job.isPersisted() && job.isPeriodic());
         assertEquals(900_000L, job.getIntervalMillis());
         assertEquals(JobInfo.NETWORK_TYPE_ANY, job.getNetworkType());
         assertTrue(SyncJob.schedule(context, false));
         assertNull(scheduler.getPendingJob(job.getId()));
+        assertTrue(SyncJob.schedule(context, true));
+        assertNotNull(scheduler.getPendingJob(id));
+        ReminderReceiver.setLevels(context, 0);
+        assertTrue(SyncJob.schedule(context, true));
+        assertNull(scheduler.getPendingJob(id));
     }
 
     private static Field field(Object target, String name) throws Exception {
@@ -146,6 +169,11 @@ public final class StartupTest {
         String other = "55555555-5555-4555-a555-555555555555";
         String folder = "/dav/DeskCardSync-v1/";
         Map<String, String> docs = new ConcurrentHashMap<>();
+        AtomicInteger listings = new AtomicInteger();
+        AtomicInteger reads = new AtomicInteger();
+        AtomicInteger listingFailure = new AtomicInteger();
+        CountDownLatch putInFlight = new CountDownLatch(1);
+        CountDownLatch acknowledgePut = new CountDownLatch(1);
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             try {
@@ -153,16 +181,37 @@ public final class StartupTest {
                 String path = exchange.getRequestURI().getPath();
                 byte[] request = exchange.getRequestBody().readAllBytes();
                 if (method.equals("PROPFIND")) {
+                    listings.incrementAndGet();
+                    if (listingFailure.get() != 0) {
+                        exchange.sendResponseHeaders(listingFailure.get(), -1);
+                        return;
+                    }
                     StringBuilder xml = new StringBuilder("<D:multistatus xmlns:D=\"DAV:\">");
                     for (String file : docs.keySet())
-                        xml.append("<D:response><D:href>").append(file).append("</D:href></D:response>");
+                        xml.append("<D:response><D:href>").append(file).append("</D:href>")
+                            .append("<D:propstat><D:prop><D:getetag>\"")
+                            .append(Integer.toHexString(docs.get(file).hashCode()))
+                            .append("\"</D:getetag><D:getcontentlength>")
+                            .append(docs.get(file).getBytes(StandardCharsets.UTF_8).length)
+                            .append("</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status>")
+                            .append("</D:propstat></D:response>");
                     byte[] body = xml.append("</D:multistatus>").toString().getBytes(StandardCharsets.UTF_8);
                     exchange.sendResponseHeaders(207, body.length);
                     exchange.getResponseBody().write(body);
                 } else if (method.equals("PUT") && path.startsWith(folder)) {
                     docs.put(path, new String(request, StandardCharsets.UTF_8));
+                    if (docs.get(path).contains("手机新增测试") && putInFlight.getCount() != 0) {
+                        putInFlight.countDown();
+                        try {
+                            if (!acknowledgePut.await(15, TimeUnit.SECONDS)) throw new IOException("PUT timeout");
+                        } catch (InterruptedException failure) {
+                            throw new IOException(failure);
+                        }
+                    }
+                    exchange.getResponseHeaders().set("ETag", "\"" + Integer.toHexString(docs.get(path).hashCode()) + "\"");
                     exchange.sendResponseHeaders(201, -1);
                 } else if (method.equals("GET") && docs.containsKey(path)) {
+                    reads.incrementAndGet();
                     byte[] body = docs.get(path).getBytes(StandardCharsets.UTF_8);
                     exchange.sendResponseHeaders(200, body.length);
                     exchange.getResponseBody().write(body);
@@ -206,13 +255,84 @@ public final class StartupTest {
                 Method change = session.getClass().getDeclaredMethod("change", Consumer.class);
                 change.setAccessible(true);
                 change.invoke(session, (Consumer<TaskData>) next -> next.addTask(null, "手机新增测试", null, 1));
-                waitUntilSynced(session, () -> docs.get(phonePath).contains("手机新增测试"));
+                try {
+                    for (int i = 0; i < 500 && putInFlight.getCount() != 0; i++) {
+                        Thread.sleep(10);
+                        Shadows.shadowOf(Looper.getMainLooper()).idle();
+                    }
+                    assertEquals(0, putInFlight.getCount());
+                    change.invoke(session, (Consumer<TaskData>) next -> next.addTask(null, "上传中继续编辑", null, 1));
+                    for (int i = 0; i < 500 && field(session, "operation").get(session) != null; i++) {
+                        Thread.sleep(10);
+                        Shadows.shadowOf(Looper.getMainLooper()).idle();
+                    }
+                    assertTrue(((TaskData)field(session, "data").get(session)).tasks.toString().contains("上传中继续编辑"));
+                } finally { acknowledgePut.countDown(); }
+                waitUntilSynced(session, () -> docs.get(phonePath).contains("上传中继续编辑"));
+                assertTrue(docs.get(phonePath).contains("手机新增测试"));
                 assertTrue(docs.get(phonePath).contains("电脑测试任务"));
                 assertTrue(docs.get(phonePath).contains("BackgroundTransparency"));
                 assertTrue(docs.get(phonePath).contains("#FFF0CB"));
                 assertTrue(docs.get(phonePath).contains("PinnedCategories"));
                 assertEquals(2, docs.size());
                 assertTrue(field(session, "lastSync").getLong(session) > 0L);
+
+                // Simulate a process death immediately after the upload. Only the saved
+                // checkpoint is available to the fresh client, not the previous in-memory cache.
+                TaskData.Stored saved;
+                try (java.io.InputStream in = ((AtomicFile)field(session, "storage").get(session)).openRead()) {
+                    saved = TaskData.readStored(in);
+                }
+                assertTrue(saved.data.tasks.toString().contains("上传中继续编辑"));
+                com.google.gson.JsonObject state = saved.syncState.getAsJsonObject("accounts")
+                        .getAsJsonObject(account.accountId);
+                DriveSync cold = new DriveSync(new URL("http://127.0.0.1:" + server.getAddress().getPort() + "/dav/"),
+                        account.email, account.password);
+                int priorReads = reads.get();
+                DriveSync.Result restored = cold.pull(saved.data.snapshot(), state.getAsJsonObject("baseline"),
+                        state.getAsJsonObject("document"), account.device, true, state.getAsJsonObject("verifiedFiles"));
+                assertFalse(restored.needsPublish);
+                assertEquals("Cold launch must reuse the just-uploaded version", priorReads, reads.get());
+
+                int before = listings.get();
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.MINUTES);
+                assertFalse("Idle foreground must not poll", field(session, "syncRunning").getBoolean(session));
+                assertEquals(before, listings.get());
+                text(root, "同步").performClick();
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+                TextView now = text(dialog.getWindow().getDecorView(), "立即同步");
+                now.performClick();
+                waitUntilSynced(session, () -> listings.get() == before + 1);
+                int cachedReads = reads.get();
+                now.performClick();
+                waitUntilSynced(session, () -> listings.get() == before + 2);
+                assertEquals("Manual check must reuse unchanged versions", cachedReads, reads.get());
+                dialog.dismiss();
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                Shadows.shadowOf(app.getApplication()).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+                Shadows.shadowOf(app.getSystemService(android.app.NotificationManager.class))
+                        .setNotificationsEnabled(true);
+                JobScheduler scheduler = app.getApplication().getSystemService(JobScheduler.class);
+                assertNull(scheduler.getPendingJob(0x44435331));
+                for (String preset : new String[] { "仅会议", "全部关闭" }) {
+                    app.phoneReminders();
+                    AlertDialog reminders = ShadowAlertDialog.getLatestAlertDialog();
+                    text(reminders.getWindow().getDecorView(), preset).performClick();
+                    reminders.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+                    Shadows.shadowOf(Looper.getMainLooper()).idle();
+                    assertEquals("仅会议".equals(preset), scheduler.getPendingJob(0x44435331) != null);
+                }
+                for (int status : new int[]{401, 403, 507, 503}) {
+                    listingFailure.set(status);
+                    AtomicReference<Boolean> retry = new AtomicReference<>();
+                    MainActivity.backgroundSync(app, retry::set);
+                    for (int i = 0; i < 500 && retry.get() == null; i++) {
+                        Thread.sleep(10);
+                        Shadows.shadowOf(Looper.getMainLooper()).idle();
+                    }
+                    assertEquals("Background retry for HTTP " + status, Boolean.valueOf(status == 503), retry.get());
+                }
             } finally { field(session, "account").set(session, null); }
         } finally { server.stop(0); }
     }

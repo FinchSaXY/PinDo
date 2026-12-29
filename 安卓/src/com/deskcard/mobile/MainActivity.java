@@ -59,7 +59,7 @@ public final class MainActivity extends Activity {
     private static final int IMPORT = 1;
     private static final int EXPORT = 2;
     private static final int EXPORT_CONFLICTS = 3;
-    private static final long FOREGROUND_SYNC_INTERVAL = 2 * 60_000L;
+    private static final long DATE_REFRESH_INTERVAL = 2 * 60_000L;
     private static final int BACKGROUND = 0xFFE7F4F3;
     private static final int PAPER = Color.WHITE;
     private static final int INK = 0xFF183C43;
@@ -89,11 +89,11 @@ public final class MainActivity extends Activity {
     private Button syncNow;
     private Button exportConflicts;
     private boolean resumed;
-    private final Runnable foregroundSync = new Runnable() {
+    // Keep today's heading current across midnight without contacting the cloud.
+    private final Runnable refreshDate = new Runnable() {
         @Override public void run() {
             if (board != null) board.refreshDate();
-            session.requestSync();
-            Session.MAIN.postDelayed(this, FOREGROUND_SYNC_INTERVAL);
+            Session.MAIN.postDelayed(this, DATE_REFRESH_INTERVAL);
         }
     };
 
@@ -338,7 +338,12 @@ public final class MainActivity extends Activity {
         buildScreen();
         session.owner = this;
         render();
-        if (resumed) foregroundSync.run();
+        if (resumed) enterForeground();
+    }
+
+    private void enterForeground() {
+        refreshDate.run();
+        session.requestSync();
     }
 
     private void showLastError(String report) {
@@ -417,7 +422,7 @@ public final class MainActivity extends Activity {
         reminderPreset(presets,"全部开启",() -> select.accept(ReminderReceiver.ALL));
         reminderPreset(presets,"仅会议",() -> select.accept(ReminderReceiver.MEETINGS));
         reminderPreset(presets,"全部关闭",() -> select.accept(0));
-        TextView hint = label("只影响这台手机。系统省电设置可能延迟通知。",12,MUTED);
+        TextView hint = label("提醒仅在本机生效。同时开启手机提醒和自动同步后，手机会在后台检查任务更新。系统省电设置可能延迟通知。",12,MUTED);
         hint.setPadding(0,dp(12),0,0);
         fields.addView(hint);
         ScrollView form = new ScrollView(this);
@@ -466,6 +471,7 @@ public final class MainActivity extends Activity {
             return;
         }
         ReminderReceiver.setLevels(this,levels);
+        if (session != null) session.scheduleBackground();
         Toast.makeText(this, levels == 0 ? "已关闭手机提醒" : "已保存手机提醒", Toast.LENGTH_SHORT).show();
     }
 
@@ -483,13 +489,13 @@ public final class MainActivity extends Activity {
         session.owner = this;
         render();
         showReplacementPrompt();
-        foregroundSync.run();
+        enterForeground();
     }
 
     @Override
     protected void onPause() {
         resumed = false;
-        if (session != null) Session.MAIN.removeCallbacks(foregroundSync);
+        if (session != null) Session.MAIN.removeCallbacks(refreshDate);
         super.onPause();
     }
 
@@ -700,7 +706,7 @@ public final class MainActivity extends Activity {
         fields.addView(syncStatus);
 
         syncNow = button("立即同步", false);
-        syncNow.setOnClickListener(view -> session.verifyNow());
+        syncNow.setOnClickListener(view -> session.requestSync());
         fields.addView(syncNow);
         exportConflicts = button("导出冲突版本", false);
         exportConflicts.setOnClickListener(view -> {
@@ -910,7 +916,6 @@ public final class MainActivity extends Activity {
         private boolean accountSaving;
         private boolean syncRunning;
         private boolean syncRequested;
-        private boolean verifyAllOnNextSync;
         private boolean backgroundScheduled = true;
         private boolean invalidSyncState;
         private long lastSync;
@@ -990,6 +995,7 @@ public final class MainActivity extends Activity {
                     MAIN.post(() -> {
                         accountLoaded = true;
                         accountFailure = "无法读取已保存的账号，请重新填写邮箱和应用密码。";
+                        scheduleBackground();
                         changed();
                         finishBackground(false);
                     });
@@ -1072,7 +1078,10 @@ public final class MainActivity extends Activity {
                 status.add("上次成功同步 " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
                     .format(new Date(lastSync)));
             } else status.add("还没有成功同步记录");
-            if (!backgroundScheduled) status.add("系统暂时无法安排后台同步。打开应用时会自动同步。");
+            status.add("打开应用、回到前台或保存改动时检查更新。");
+            if (!ReminderReceiver.enabled(context)) status.add("未开启手机提醒，后台不检查更新。");
+            else if (backgroundScheduled) status.add("已开启手机提醒，系统会在后台检查更新。");
+            else status.add("系统暂时无法安排后台检查，请打开应用同步。");
             if (conflictCount() > 0) {
                 status.add("有 " + conflictCount() + " 项同步冲突，可在电脑上查看和处理。");
             }
@@ -1146,12 +1155,6 @@ public final class MainActivity extends Activity {
             }
         }
 
-        void verifyNow() {
-            if (!syncEnabled() || syncRunning || accountSaving) return;
-            verifyAllOnNextSync = true;
-            requestSync();
-        }
-
         void requestSync() {
             if (!accountLoaded || accountSaving) return;
             if (!syncEnabled()) {
@@ -1178,9 +1181,7 @@ public final class MainActivity extends Activity {
             SyncAccount selected = account;
             JsonObject baseline = stateFor(selected, "baseline");
             JsonObject document = documentFor(selected);
-            boolean verifyAll = verifyAllOnNextSync;
-            verifyAllOnNextSync = false;
-            JsonObject verifiedFiles = verifyAll ? null : stateFor(selected, "verifiedFiles");
+            JsonObject verifiedFiles = stateFor(selected, "verifiedFiles");
             boolean sameAccount = accountsFor(selected) != null
                 && selected.accountId.equals(string(syncState, "activeAccount"));
             syncRunning = true;
@@ -1189,7 +1190,7 @@ public final class MainActivity extends Activity {
             changed();
             NETWORK.execute(() -> {
                 try {
-                    if (networkAccount != selected || verifyAll) {
+                    if (networkAccount != selected) {
                         networkDrive = new DriveSync(selected.email, selected.password);
                         networkAccount = selected;
                     }
@@ -1265,12 +1266,42 @@ public final class MainActivity extends Activity {
                 synced(selected);
                 return;
             }
+            TaskData publishedData = data;
+            JsonObject checkpoint = syncState;
             NETWORK.execute(() -> {
                 try {
-                    drive.publish(selected.device, result.document);
-                    MAIN.post(() -> synced(selected));
+                    DriveSync.UploadReceipt receipt = drive.publish(selected.device, result.document);
+                    MAIN.post(() -> rememberUpload(selected, publishedData, checkpoint, receipt));
                 } catch (IOException | RuntimeException failure) {
                     MAIN.post(() -> failSync(selected, failure));
+                }
+            });
+        }
+
+        private void rememberUpload(SyncAccount selected, TaskData publishedData, JsonObject checkpoint,
+                                    DriveSync.UploadReceipt receipt) {
+            // The PUT may have overlapped an edit, import or account change. Never rewrite a
+            // different snapshot just to save a cache hint. The next pull can verify it instead.
+            if (receipt == null || account != selected || accountSaving || data != publishedData
+                    || syncState != checkpoint || syncRequested || !canApplySync()) {
+                synced(selected);
+                return;
+            }
+            // Later edits use this same serial writer and therefore commit after this checkpoint.
+            // Keep the UI editable and avoid re-running reminder delivery for a metadata-only save.
+            IO.execute(() -> {
+                try {
+                    JsonObject updated = checkpoint.deepCopy();
+                    JsonObject entry = updated.getAsJsonObject("accounts").getAsJsonObject(selected.accountId);
+                    receipt.record(entry.getAsJsonObject("verifiedFiles"));
+                    writeStored(publishedData, updated);
+                    MAIN.post(() -> {
+                        if (data == publishedData && syncState == checkpoint && operation == null) syncState = updated;
+                        synced(selected);
+                    });
+                } catch (IOException | RuntimeException unavailable) {
+                    // The task merge was already committed before publishing. Only the hint is optional.
+                    MAIN.post(() -> synced(selected));
                 }
             });
         }
@@ -1289,7 +1320,8 @@ public final class MainActivity extends Activity {
                 syncFailure = failure instanceof DriveSync.ServerException ? failure.getMessage()
                     : "同步未完成。请检查网络后重试，本机任务仍可使用。";
             }
-            finishSync(true);
+            finishSync(!(failure instanceof DriveSync.ServerException)
+                    || ((DriveSync.ServerException) failure).retryInBackground());
         }
 
         private void finishSync(boolean retry) {
@@ -1402,6 +1434,12 @@ public final class MainActivity extends Activity {
         }
 
         private TaskData save(TaskData next, JsonObject state) throws IOException {
+            writeStored(next, state);
+            ReminderReceiver.update(context, next);
+            return next;
+        }
+
+        private void writeStored(TaskData next, JsonObject state) throws IOException {
             FileOutputStream stream = storage.startWrite();
             try {
                 next.writeStored(stream, state);
@@ -1416,8 +1454,6 @@ public final class MainActivity extends Activity {
                 || new File(base.getPath() + ".bak").exists()) {
                 throw new IOException("Task data was not committed");
             }
-            ReminderReceiver.update(context, next);
-            return next;
         }
 
         private <T> void run(String progress, String failureMessage, Read<T> work, Consumer<T> done) {
